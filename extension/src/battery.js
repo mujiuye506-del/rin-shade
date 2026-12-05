@@ -57,6 +57,7 @@ export class BatteryCard {
         this._timerId = 0;
         this._busy = false;
         this._glassOpacity = 1;
+        this._embedded = false;
 
         this._percentage = null;
         this._batteryPresent = false;
@@ -89,10 +90,30 @@ export class BatteryCard {
 
     setGlassOpacity(value) {
         this._glassOpacity = Math.min(1, Math.max(0, Number(value)));
+        this._applyGlassStyle();
+    }
+
+    setEmbedded(value) {
+        this._embedded = !!value;
+        if (this._actor)
+            this._actor.x_expand = this._embedded;
+        this._applyGlassStyle();
+    }
+
+    _applyGlassStyle() {
         if (!this._actor)
             return;
-        const v = this._glassOpacity;
         try {
+            if (this._embedded) {
+                // Sitting inside the controls panel: no second glass card.
+                this._actor.set_style(
+                    'background-color: transparent; ' +
+                    'background-gradient-start: rgba(255,255,255,0); ' +
+                    'background-gradient-end: rgba(255,255,255,0); ' +
+                    'border: none; border-radius: 0; padding: 0;');
+                return;
+            }
+            const v = this._glassOpacity;
             this._actor.set_style(
                 'background-gradient-direction: vertical; ' +
                 `background-gradient-start: rgba(255,255,255,${(0.07 * v).toFixed(3)}); ` +

@@ -80,6 +80,9 @@ export class RinShadeApp {
         this._battery = new BatteryCard(this);
         this._downloads = new DownloadsCard(this);
 
+        this._battery.setEmbedded?.(true);
+        this._controls.attachBattery?.(this._battery.actor);
+
         this._glassOpacity = this._loadGlassOpacity();
         this._glassSlider = new SliderRow({
             iconName: 'view-reveal-symbolic',
@@ -90,7 +93,6 @@ export class RinShadeApp {
         this._glassSlider.setValue(this._glassOpacity);
 
         this._shade.setComponents({
-            battery: this._battery.actor,
             controls: this._controls.actor,
             media: this._media.actor,
             downloads: this._downloads.actor,

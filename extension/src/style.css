@@ -1,0 +1,272 @@
+/* Rin Shade - all selectors are rin-* so this file cannot affect the shell. */
+
+.rin-shade {
+    background-color: transparent;
+}
+
+.rin-shade-dim {
+    background-color: rgba(0, 0, 0, 0.35);
+}
+
+.rin-shade-curtain {
+    background-color: transparent;
+}
+
+.rin-shade-wallpaper {
+    background-color: transparent;
+}
+
+.rin-shade-tint {
+    background-gradient-direction: vertical;
+    background-gradient-start: rgba(0, 0, 0, 0.28);
+    background-gradient-end: rgba(0, 0, 0, 0.08);
+}
+
+.rin-lock-content {
+    spacing: 6px;
+}
+
+.rin-lock-glyph {
+    color: rgba(255, 255, 255, 0.88);
+}
+
+.rin-clock-box {
+    spacing: 2px;
+}
+
+.rin-clock-time {
+    font-family: "Noto Sans CJK SC", Cantarell, sans-serif;
+    font-weight: 700;
+    font-size: 168px;
+    color: rgba(255, 255, 255, 0.66);
+    text-shadow: 0 2px 18px rgba(0, 0, 0, 0.18);
+}
+
+.rin-clock-date {
+    font-family: "Noto Sans CJK SC", Cantarell, sans-serif;
+    font-size: 22px;
+    color: rgba(255, 255, 255, 0.74);
+}
+
+.rin-shade-hint {
+    font-family: "Noto Sans CJK SC", Cantarell, sans-serif;
+    font-size: 14px;
+    color: rgba(255, 255, 255, 0.62);
+}
+
+.rin-shade-edge-shadow {
+    background-gradient-direction: vertical;
+    background-gradient-start: rgba(0, 0, 0, 0.52);
+    background-gradient-end: rgba(0, 0, 0, 0);
+}
+
+.rin-shade-edge-rim {
+    background-color: rgba(255, 255, 255, 0.26);
+}
+
+/* Notifications */
+.rin-notifications {
+    spacing: 10px;
+}
+
+.rin-notification-card {
+    border-radius: 18px;
+    padding: 10px 14px;
+    background-gradient-direction: vertical;
+    background-gradient-start: rgba(255, 255, 255, 0.10);
+    background-gradient-end: rgba(255, 255, 255, 0.035);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.rin-notification-card-critical {
+    border: 1px solid rgba(255, 160, 150, 0.55);
+}
+
+/* St.Button inherits the theme's hover/focus styling; flatten it so moving
+   the pointer across cards does not trigger shadow/gradient repaints. */
+.rin-notification-card,
+.rin-notification-card:hover,
+.rin-notification-card:active,
+.rin-notification-card:focus {
+    box-shadow: none;
+    transition-duration: 0ms;
+}
+
+.rin-notification-inner {
+    spacing: 4px;
+}
+
+.rin-notification-header {
+    spacing: 7px;
+}
+
+.rin-notification-icon {
+    color: rgba(255, 255, 255, 0.92);
+}
+
+.rin-notification-app {
+    font-family: "Noto Sans CJK SC", Cantarell, sans-serif;
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.66);
+}
+
+.rin-notification-time {
+    font-family: "Noto Sans CJK SC", Cantarell, sans-serif;
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.50);
+}
+
+.rin-notification-title {
+    font-family: "Noto Sans CJK SC", Cantarell, sans-serif;
+    font-size: 14px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.92);
+}
+
+.rin-notification-body {
+    font-family: "Noto Sans CJK SC", Cantarell, sans-serif;
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.70);
+}
+
+.rin-notification-actions {
+    spacing: 6px;
+    padding-top: 2px;
+}
+
+.rin-notification-action {
+    border-radius: 8px;
+    padding: 3px 10px;
+    background-color: rgba(255, 255, 255, 0.10);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: rgba(255, 255, 255, 0.88);
+    font-size: 11px;
+}
+
+.rin-notification-count {
+    border-radius: 8px;
+    padding: 1px 7px;
+    background-color: rgba(255, 255, 255, 0.16);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    font-size: 10px;
+    color: rgba(255, 255, 255, 0.82);
+}
+
+.rin-empty-state {
+    font-family: "Noto Sans CJK SC", Cantarell, sans-serif;
+    font-size: 14px;
+    color: rgba(255, 255, 255, 0.45);
+}
+
+/* Quick controls */
+.rin-controls {
+    border-radius: 24px;
+    padding: 14px 18px;
+    background-gradient-direction: vertical;
+    background-gradient-start: rgba(255, 255, 255, 0.07);
+    background-gradient-end: rgba(255, 255, 255, 0.025);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.rin-toggle {
+    border-radius: 18px;
+    padding: 8px 16px;
+    background-color: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: rgba(255, 255, 255, 0.88);
+}
+
+.rin-toggle-active {
+    background-color: rgba(255, 255, 255, 0.28);
+    border: 1px solid rgba(255, 255, 255, 0.34);
+    color: white;
+}
+
+.rin-slider-row {
+    padding: 2px 0;
+}
+
+.rin-slider-track {
+    border-radius: 3px;
+    background-color: rgba(255, 255, 255, 0.16);
+}
+
+.rin-slider-fill {
+    border-radius: 3px;
+    background-color: rgba(255, 255, 255, 0.86);
+}
+
+.rin-slider-knob {
+    border-radius: 9px;
+    background-color: white;
+}
+
+.rin-slider-label {
+    font-family: "Noto Sans CJK SC", Cantarell, sans-serif;
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.78);
+}
+
+.rin-status-row {
+    color: rgba(255, 255, 255, 0.82);
+}
+
+.rin-status-item {
+    font-family: "Noto Sans CJK SC", Cantarell, sans-serif;
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.82);
+}
+
+/* Media card */
+.rin-media-card {
+    border-radius: 22px;
+    padding: 12px 16px;
+    background-gradient-direction: vertical;
+    background-gradient-start: rgba(255, 255, 255, 0.07);
+    background-gradient-end: rgba(255, 255, 255, 0.025);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+.rin-media-art {
+    width: 72px;
+    height: 72px;
+    border-radius: 16px;
+    background-color: rgba(255, 255, 255, 0.12);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.rin-media-title {
+    font-family: "Noto Sans CJK SC", Cantarell, sans-serif;
+    font-size: 15px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.96);
+}
+
+.rin-media-artist {
+    font-family: "Noto Sans CJK SC", Cantarell, sans-serif;
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.62);
+}
+
+.rin-media-progress {
+    height: 3px;
+    border-radius: 2px;
+    background-color: rgba(255, 255, 255, 0.18);
+}
+
+.rin-media-fill {
+    border-radius: 2px;
+    background-color: rgba(255, 255, 255, 0.85);
+}
+
+.rin-media-buttons {
+    spacing: 2px;
+}
+
+.rin-media-button {
+    padding: 2px;
+    border-radius: 9px;
+    background-color: rgba(255, 255, 255, 0.10);
+    color: rgba(255, 255, 255, 0.90);
+}
+

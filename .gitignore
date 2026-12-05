@@ -1,0 +1,17 @@
+# Development build revisions (deploy.sh recreates these)
+extension/build/
+
+# Python caches
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Local screenshots/logs
+screenshots/
+*.log
+
+# Local editor/rin_write backups
+*_backup_*.md
+archive/
+*.bak

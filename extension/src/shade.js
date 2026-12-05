@@ -67,7 +67,6 @@ export class Shade {
         this._mediaActor = null;
         this._downloadsActor = null;
         this._notificationsActor = null;
-        this._glassSliderActor = null;
         this._componentVisibleIds = [];
 
         this._timeLabel = new St.Label({
@@ -142,17 +141,15 @@ export class Shade {
         media = null,
         downloads = null,
         notifications = null,
-        glassSlider = null,
     }) {
         this._batteryActor = battery;
         this._controlsActor = controls;
         this._mediaActor = media;
         this._downloadsActor = downloads;
         this._notificationsActor = notifications;
-        this._glassSliderActor = glassSlider;
 
         for (const actor of [battery, controls, media, downloads,
-            notifications, glassSlider]) {
+            notifications]) {
             if (actor && actor.get_parent() !== this._content)
                 this._content.add_child(actor);
         }
@@ -377,11 +374,13 @@ export class Shade {
         if (this._destroyed || !this._monitor)
             return;
         const {width, height} = this._monitor;
+        // Try shifting the whole content block up by 3/48 of the screen.
+        const lift = Math.round(height * 3 / 48);
 
-        // Clock: screen centre.
+        // Clock: screen centre, lifted with the rest of the UI.
         this._clockBox.set_position(
             Math.round((width - CLOCK_WIDTH) / 2),
-            Math.round(height / 2 - 140));
+            Math.round(height / 2 - 140) - lift);
         this._clockBox.set_size(CLOCK_WIDTH, CLOCK_HEIGHT);
 
         // Battery card: top-right, aligned with the right column edge.
@@ -392,7 +391,7 @@ export class Shade {
 
         // Notifications: left column.
         if (this._notificationsActor) {
-            this._notificationsActor.set_position(LEFT_X, 280);
+            this._notificationsActor.set_position(LEFT_X, 280 - lift);
             this._notificationsActor.set_size(
                 Math.min(LEFT_WIDTH, width - 2 * LEFT_X),
                 Math.max(120, height - 340));
@@ -400,7 +399,7 @@ export class Shade {
 
         // Controls, media and downloads: right column.
         const rightX = width - 100 - RIGHT_WIDTH;
-        let rightY = 280;
+        let rightY = 280 - lift;
 
         if (this._controlsActor) {
             const visible = this._controlsActor.visible;
@@ -431,12 +430,6 @@ export class Shade {
             this._downloadsActor.set_size(RIGHT_WIDTH, downloadHeight);
             if (visible)
                 rightY += downloadHeight + 12;
-        }
-
-        // Glass-opacity slider: bottom-right.
-        if (this._glassSliderActor) {
-            this._glassSliderActor.set_position(width - 100 - 320, height - 96);
-            this._glassSliderActor.set_size(320, 40);
         }
     }
 

@@ -15,7 +15,7 @@ import {GestureController} from './gesture.js';
 import {DebugDBus} from './debug.js';
 import {NotificationBoard} from './notifications.js';
 import {MediaCard} from './media.js';
-import {ControlsPanel, SliderRow} from './controls.js';
+import {ControlsPanel} from './controls.js';
 import {BatteryCard} from './battery.js';
 import {DownloadsCard} from './downloads.js';
 
@@ -46,7 +46,6 @@ export class RinShadeApp {
         this._controls = null;
         this._battery = null;
         this._downloads = null;
-        this._glassSlider = null;
 
         this._glassOpacity = 1;
         this._saveGlassId = 0;
@@ -84,20 +83,12 @@ export class RinShadeApp {
         this._controls.attachBattery?.(this._battery.actor);
 
         this._glassOpacity = this._loadGlassOpacity();
-        this._glassSlider = new SliderRow({
-            iconName: 'view-reveal-symbolic',
-            accessibleName: '玻璃透明度',
-            onUserChange: value => this.setGlassOpacity(value),
-        });
-        this._glassSlider.actor.add_style_class_name('rin-glass-slider');
-        this._glassSlider.setValue(this._glassOpacity);
 
         this._shade.setComponents({
             controls: this._controls.actor,
             media: this._media.actor,
             downloads: this._downloads.actor,
             notifications: this._notifications.actor,
-            glassSlider: this._glassSlider.actor,
         });
 
         this._notifications.enable();
@@ -383,7 +374,6 @@ export class RinShadeApp {
         this._battery?.setGlassOpacity?.(this._glassOpacity);
         this._downloads?.setGlassOpacity?.(this._glassOpacity);
         this._notifications?.setGlassOpacity?.(this._glassOpacity);
-        this._glassSlider?.setValue(this._glassOpacity);
         if (persist)
             this._scheduleGlassSave();
     }
@@ -525,10 +515,6 @@ export class RinShadeApp {
         // Stop the components but do NOT destroy their actors here: the
         // actors are children of the shade and are destroyed together with it.
         try {
-            this._glassSlider?.cancelDrag();
-        } catch (_e) {}
-
-        try {
             this._media?.disable();
         } catch (e) {
             logError(e, 'Rin Shade: media teardown failed');
@@ -572,7 +558,6 @@ export class RinShadeApp {
         this._controls = null;
         this._battery = null;
         this._downloads = null;
-        this._glassSlider = null;
         this._shade = null;
         this._log('disabled');
     }

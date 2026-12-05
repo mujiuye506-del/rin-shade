@@ -25,6 +25,7 @@ export class NotificationBoard {
         this._rebuildId = 0;
         this._timeId = 0;
         this._cards = [];
+        this._glassOpacity = 1;
 
         this.actor = makeBox({
             orientation: Clutter.Orientation.VERTICAL,
@@ -68,6 +69,24 @@ export class NotificationBoard {
         }
         this._signals.disconnectAll();
         this._clearCards();
+    }
+
+    setGlassOpacity(value) {
+        this._glassOpacity = Math.min(1, Math.max(0, Number(value)));
+        for (const card of this._cards) {
+            if (card.notification)
+                this._applyGlass(card.actor);
+        }
+    }
+
+    _applyGlass(actor) {
+        if (!actor)
+            return;
+        const v = this._glassOpacity;
+        actor.set_style(
+            'background-gradient-direction: vertical; ' +
+            `background-gradient-start: rgba(255,255,255,${(0.10 * v).toFixed(3)}); ` +
+            `background-gradient-end: rgba(255,255,255,${(0.035 * v).toFixed(3)});`);
     }
 
     destroy() {
@@ -202,6 +221,7 @@ export class NotificationBoard {
         });
         if (notification.urgency === CRITICAL_URGENCY)
             card.add_style_class_name(CSS.cardCritical);
+        this._applyGlass(card);
 
         const root = makeBox({
             orientation: Clutter.Orientation.VERTICAL,

@@ -80,6 +80,18 @@ gdbus call --session --dest org.rin.Shade --object-path /org/rin/Shade --method 
 ~/專案/rin-shade/tools/screenshot.sh /tmp/rin.png
 ```
 
+
+## 界面布局
+
+- 时间在**屏幕正中央**，大号粗体半透明；日期在下方。
+- **左侧**：按应用分组的通知卡片（同应用堆叠、带条数徽标）。
+- **右侧**：Wi-Fi/蓝牙、音量/亮度、媒体卡片、下载任务框（无下载任务时隐藏）。
+- **右上角**：电池玻璃卡片，显示电量与电源模式；点击在 **省电 / 正常** 之间切换。
+- **右下角**：玻璃透明度条；调整控制面板、媒体卡、通知卡、电池卡和下载卡的白色玻璃底色，设置保存在 `~/.config/rin-shade/ui.json`。
+- 已移除锁图标与底部提示。
+
+下载任务来自 Edge/Chrome/Chromium 的本地 `History` 数据库（只读查询 `state=0` 的活动下载），并带常见临时文件兜底；不会上传任何数据。
+
 ## 快捷开关 / 媒体 / 状态
 
 - Wi-Fi、蓝牙：NetworkManager / BlueZ 系统 D-Bus；读实际状态，失败时隐藏对应开关。

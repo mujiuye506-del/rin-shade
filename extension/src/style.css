@@ -37,14 +37,14 @@
 .rin-clock-time {
     font-family: "Noto Sans CJK SC", Cantarell, sans-serif;
     font-weight: 700;
-    font-size: 168px;
+    font-size: 200px;
     color: rgba(255, 255, 255, 0.66);
     text-shadow: 0 2px 18px rgba(0, 0, 0, 0.18);
 }
 
 .rin-clock-date {
     font-family: "Noto Sans CJK SC", Cantarell, sans-serif;
-    font-size: 22px;
+    font-size: 24px;
     color: rgba(255, 255, 255, 0.74);
 }
 
@@ -270,3 +270,118 @@
     color: rgba(255, 255, 255, 0.90);
 }
 
+
+
+/* Battery power card */
+.rin-battery-card {
+    border-radius: 18px;
+    padding: 9px 14px;
+    background-gradient-direction: vertical;
+    background-gradient-start: rgba(255, 255, 255, 0.07);
+    background-gradient-end: rgba(255, 255, 255, 0.025);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.rin-battery-icon {
+    color: rgba(255, 255, 255, 0.88);
+}
+
+.rin-battery-percent {
+    font-family: "Noto Sans CJK SC", Cantarell, sans-serif;
+    font-size: 16px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.92);
+}
+
+.rin-battery-mode {
+    font-family: "Noto Sans CJK SC", Cantarell, sans-serif;
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.58);
+}
+
+/* Downloads card */
+.rin-download-card {
+    border-radius: 22px;
+    padding: 11px 14px;
+    background-gradient-direction: vertical;
+    background-gradient-start: rgba(255, 255, 255, 0.07);
+    background-gradient-end: rgba(255, 255, 255, 0.025);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.rin-download-header {
+    font-family: "Noto Sans CJK SC", Cantarell, sans-serif;
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.62);
+}
+
+.rin-download-row {
+    padding: 3px 0;
+}
+
+.rin-download-source {
+    font-family: "Noto Sans CJK SC", Cantarell, sans-serif;
+    font-size: 10px;
+    color: rgba(255, 255, 255, 0.50);
+}
+
+.rin-download-name {
+    font-family: "Noto Sans CJK SC", Cantarell, sans-serif;
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.86);
+}
+
+.rin-download-percent {
+    font-family: "Noto Sans CJK SC", Cantarell, sans-serif;
+    font-size: 10px;
+    color: rgba(255, 255, 255, 0.58);
+}
+
+.rin-download-track {
+    height: 3px;
+    border-radius: 2px;
+    background-color: rgba(255, 255, 255, 0.16);
+}
+
+.rin-download-fill {
+    border-radius: 2px;
+    background-color: rgba(255, 255, 255, 0.82);
+}
+
+/* Glass transparency slider */
+.rin-glass-slider {
+    border-radius: 18px;
+    padding: 6px 12px;
+    background-color: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.rin-download-icon {
+    color: rgba(255, 255, 255, 0.72);
+}
+
+.rin-download-title {
+    font-family: "Noto Sans CJK SC", Cantarell, sans-serif;
+    font-size: 12px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.82);
+}
+
+.rin-download-list {
+}
+
+.rin-download-line {
+}
+
+.rin-download-more {
+    font-family: "Noto Sans CJK SC", Cantarell, sans-serif;
+    font-size: 10px;
+    color: rgba(255, 255, 255, 0.45);
+}
+
+.rin-battery-card:hover,
+.rin-battery-card:active,
+.rin-battery-card:focus {
+    box-shadow: none;
+    transition-duration: 0ms;
+}

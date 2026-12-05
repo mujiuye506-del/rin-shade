@@ -14,6 +14,9 @@ const INTERFACE_XML = `
     <method name="SetProgress">
       <arg type="d" direction="in"/>
     </method>
+    <method name="SetGlassOpacity">
+      <arg type="d" direction="in"/>
+    </method>
     <method name="GetState">
       <arg type="s" direction="out"/>
     </method>
@@ -72,6 +75,10 @@ export class DebugDBus {
 
     SetProgress(progress) {
         this._app.setProgressFromDebug(progress);
+    }
+
+    SetGlassOpacity(value) {
+        this._app.setGlassOpacity(value);
     }
 
     GetState() {

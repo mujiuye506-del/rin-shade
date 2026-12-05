@@ -67,6 +67,17 @@ export class MediaCard {
         return this._actor;
     }
 
+    setGlassOpacity(value) {
+        this._glassOpacity = Math.min(1, Math.max(0, Number(value)));
+        if (!this._actor)
+            return;
+        const v = this._glassOpacity;
+        this._actor.set_style(
+            'background-gradient-direction: vertical; ' +
+            `background-gradient-start: rgba(255,255,255,${(0.07 * v).toFixed(3)}); ` +
+            `background-gradient-end: rgba(255,255,255,${(0.025 * v).toFixed(3)});`);
+    }
+
     enable() {
         if (this._enabled)
             return;

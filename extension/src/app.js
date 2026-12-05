@@ -15,7 +15,9 @@ import {GestureController} from './gesture.js';
 import {DebugDBus} from './debug.js';
 import {NotificationBoard} from './notifications.js';
 import {MediaCard} from './media.js';
-import {ControlsPanel} from './controls.js';
+import {ControlsPanel, SliderRow} from './controls.js';
+import {BatteryCard} from './battery.js';
+import {DownloadsCard} from './downloads.js';
 
 Gio._promisify(Shell.Screenshot.prototype, 'screenshot');
 
@@ -42,6 +44,15 @@ export class RinShadeApp {
         this._notifications = null;
         this._media = null;
         this._controls = null;
+        this._battery = null;
+        this._downloads = null;
+        this._glassSlider = null;
+
+        this._glassOpacity = 1;
+        this._saveGlassId = 0;
+        this._uiConfigPath = GLib.build_filenamev([
+            GLib.get_user_config_dir(), 'rin-shade', 'ui.json',
+        ]);
 
         this._state = STATE.HIDDEN;
         this._progress = 0;
@@ -64,20 +75,35 @@ export class RinShadeApp {
         this._gesture.enable();
 
         this._notifications = new NotificationBoard(this);
-        this._notifications.enable();
-
         this._media = new MediaCard(this);
-        this._media.enable();
-
         this._controls = new ControlsPanel(this);
-        this._controls.enable();
+        this._battery = new BatteryCard(this);
+        this._downloads = new DownloadsCard(this);
+
+        this._glassOpacity = this._loadGlassOpacity();
+        this._glassSlider = new SliderRow({
+            iconName: 'view-reveal-symbolic',
+            accessibleName: '玻璃透明度',
+            onUserChange: value => this.setGlassOpacity(value),
+        });
+        this._glassSlider.actor.add_style_class_name('rin-glass-slider');
+        this._glassSlider.setValue(this._glassOpacity);
 
         this._shade.setComponents({
-            status: this._controls.statusActor,
+            battery: this._battery.actor,
             controls: this._controls.actor,
             media: this._media.actor,
+            downloads: this._downloads.actor,
             notifications: this._notifications.actor,
+            glassSlider: this._glassSlider.actor,
         });
+
+        this._notifications.enable();
+        this._media.enable();
+        this._controls.enable();
+        this._battery.enable();
+        this._downloads.enable();
+        this.setGlassOpacity(this._glassOpacity, false);
 
         this._debug = new DebugDBus(this);
         this._debug.export();
@@ -348,6 +374,55 @@ export class RinShadeApp {
             this.forceClose('overview-showing');
     }
 
+    setGlassOpacity(value, persist = true) {
+        this._glassOpacity = clamp(Number(value), 0, 1);
+        this._controls?.setGlassOpacity?.(this._glassOpacity);
+        this._media?.setGlassOpacity?.(this._glassOpacity);
+        this._battery?.setGlassOpacity?.(this._glassOpacity);
+        this._downloads?.setGlassOpacity?.(this._glassOpacity);
+        this._notifications?.setGlassOpacity?.(this._glassOpacity);
+        this._glassSlider?.setValue(this._glassOpacity);
+        if (persist)
+            this._scheduleGlassSave();
+    }
+
+    _loadGlassOpacity() {
+        try {
+            const [ok, contents] = GLib.file_get_contents(this._uiConfigPath);
+            if (!ok)
+                return 1;
+            const data = JSON.parse(new TextDecoder().decode(contents));
+            const value = Number(data.glassOpacity);
+            return Number.isFinite(value) ? clamp(value, 0, 1) : 1;
+        } catch (_e) {
+            return 1;
+        }
+    }
+
+    _scheduleGlassSave() {
+        if (this._saveGlassId) {
+            GLib.source_remove(this._saveGlassId);
+            this._saveGlassId = 0;
+        }
+        this._saveGlassId = GLib.timeout_add(
+            GLib.PRIORITY_DEFAULT, 400, () => {
+                this._saveGlassId = 0;
+                this._saveGlassOpacity();
+                return GLib.SOURCE_REMOVE;
+            });
+    }
+
+    _saveGlassOpacity() {
+        try {
+            GLib.mkdir_with_parents(
+                GLib.path_get_dirname(this._uiConfigPath), 0o755);
+            GLib.file_set_contents(this._uiConfigPath,
+                JSON.stringify({glassOpacity: this._glassOpacity}));
+        } catch (e) {
+            logError(e, 'Rin Shade: failed to save glass opacity');
+        }
+    }
+
     closeAndActivate(callback) {
         this.forceClose('activate');
         GLib.idle_add_once(GLib.PRIORITY_DEFAULT, () => {
@@ -385,6 +460,7 @@ export class RinShadeApp {
             overviewVisible,
             monitor,
             bannerBlocked,
+            glassOpacity: this._glassOpacity,
             lastGesture: this._lastGesture,
         });
     }
@@ -438,8 +514,18 @@ export class RinShadeApp {
 
         this._signals.disconnectAll();
 
+        if (this._saveGlassId) {
+            GLib.source_remove(this._saveGlassId);
+            this._saveGlassId = 0;
+        }
+        this._saveGlassOpacity();
+
         // Stop the components but do NOT destroy their actors here: the
         // actors are children of the shade and are destroyed together with it.
+        try {
+            this._glassSlider?.cancelDrag();
+        } catch (_e) {}
+
         try {
             this._media?.disable();
         } catch (e) {
@@ -450,6 +536,18 @@ export class RinShadeApp {
             this._controls?.disable();
         } catch (e) {
             logError(e, 'Rin Shade: controls teardown failed');
+        }
+
+        try {
+            this._battery?.disable();
+        } catch (e) {
+            logError(e, 'Rin Shade: battery teardown failed');
+        }
+
+        try {
+            this._downloads?.disable();
+        } catch (e) {
+            logError(e, 'Rin Shade: downloads teardown failed');
         }
 
         try {
@@ -470,6 +568,9 @@ export class RinShadeApp {
         this._notifications = null;
         this._media = null;
         this._controls = null;
+        this._battery = null;
+        this._downloads = null;
+        this._glassSlider = null;
         this._shade = null;
         this._log('disabled');
     }

@@ -14,7 +14,12 @@ mkdir -p "${RUNDIR}" "${DATA}/gnome-shell/extensions" "${CONFIG}" "${CACHE}"
 
 rm -rf "${DATA}/gnome-shell/extensions/${UUID}"
 mkdir -p "${DATA}/gnome-shell/extensions/${UUID}"
-cp -a "${PROJ}/extension/." "${DATA}/gnome-shell/extensions/${UUID}/"
+# Always test the current src/ tree, never a stale build/CURRENT revision.
+cp -a "${PROJ}/extension/extension.js" \
+      "${PROJ}/extension/metadata.json" \
+      "${DATA}/gnome-shell/extensions/${UUID}/"
+cp -a "${PROJ}/extension/src" \
+      "${DATA}/gnome-shell/extensions/${UUID}/src"
 
 if [ -f "${RUNDIR}/dbus.pid" ] && kill -0 "$(cat "${RUNDIR}/dbus.pid" 2>/dev/null)" 2>/dev/null; then
     :

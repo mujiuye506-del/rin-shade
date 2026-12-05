@@ -11,7 +11,11 @@ import {CSS} from './config.js';
 import {Wallpaper} from './wallpaper.js';
 import {makeBox} from './layout.js';
 
-const CONTENT_WIDTH = 720;
+const CLOCK_WIDTH = 900;
+const CLOCK_HEIGHT = 300;
+const LEFT_X = 100;
+const LEFT_WIDTH = 620;
+const RIGHT_WIDTH = 520;
 
 export class Shade {
     constructor(app) {
@@ -58,18 +62,13 @@ export class Shade {
         });
         this._curtain.add_child(this._content);
 
-        this._statusActor = null;
+        this._batteryActor = null;
         this._controlsActor = null;
         this._mediaActor = null;
+        this._downloadsActor = null;
         this._notificationsActor = null;
+        this._glassSliderActor = null;
         this._componentVisibleIds = [];
-
-        this._lockGlyph = new St.Icon({
-            icon_name: 'system-lock-screen-symbolic',
-            icon_size: 26,
-            style_class: CSS.lockGlyph,
-            x_align: Clutter.ActorAlign.CENTER,
-        });
 
         this._timeLabel = new St.Label({
             text: '00:00',
@@ -89,17 +88,9 @@ export class Shade {
             y_align: Clutter.ActorAlign.CENTER,
             spacing: 2,
         });
-        this._clockBox.add_child(this._lockGlyph);
         this._clockBox.add_child(this._timeLabel);
         this._clockBox.add_child(this._dateLabel);
         this._content.add_child(this._clockBox);
-
-        this._hint = new St.Label({
-            text: '四指上滑返回',
-            style_class: CSS.hint,
-            x_align: Clutter.ActorAlign.CENTER,
-        });
-        this._content.add_child(this._hint);
 
         this._edgeShadow = new St.Widget({
             style_class: CSS.edgeShadow,
@@ -145,13 +136,23 @@ export class Shade {
             });
     }
 
-    setComponents({status = null, controls = null, media = null, notifications = null}) {
-        this._statusActor = status;
+    setComponents({
+        battery = null,
+        controls = null,
+        media = null,
+        downloads = null,
+        notifications = null,
+        glassSlider = null,
+    }) {
+        this._batteryActor = battery;
         this._controlsActor = controls;
         this._mediaActor = media;
+        this._downloadsActor = downloads;
         this._notificationsActor = notifications;
+        this._glassSliderActor = glassSlider;
 
-        for (const actor of [status, controls, media, notifications]) {
+        for (const actor of [battery, controls, media, downloads,
+            notifications, glassSlider]) {
             if (actor && actor.get_parent() !== this._content)
                 this._content.add_child(actor);
         }
@@ -162,7 +163,7 @@ export class Shade {
             } catch (_e) {}
         }
         this._componentVisibleIds = [];
-        for (const actor of [controls, media]) {
+        for (const actor of [controls, media, downloads]) {
             if (!actor)
                 continue;
             const id = actor.connect('notify::visible',
@@ -267,15 +268,9 @@ export class Shade {
         }
 
         // Keep per-frame work minimal during the pull: the curtain clip
-        // already reveals sections in order.  Only the clock and the bottom
-        // hint animate their opacity.
+        // already reveals sections in order.  Only the clock fades in.
         const clockReveal = smoothstep(0.04, 0.5, this._progress);
         this._clockBox.opacity = Math.round(255 * clockReveal);
-
-        if (this._hint) {
-            const hintReveal = smoothstep(0.72, 0.98, this._progress);
-            this._hint.opacity = Math.round(255 * hintReveal);
-        }
     }
 
     _paintEdgeStrip() {
@@ -375,11 +370,6 @@ export class Shade {
 
         this._layoutSections();
 
-        this._hint.set_position(
-            Math.round((width - Math.min(CONTENT_WIDTH, width - 120)) / 2),
-            height - 64);
-        this._hint.set_size(Math.min(CONTENT_WIDTH, width - 120), 24);
-
         this.setProgress(this._progress);
     }
 
@@ -387,39 +377,66 @@ export class Shade {
         if (this._destroyed || !this._monitor)
             return;
         const {width, height} = this._monitor;
-        const contentWidth = Math.min(CONTENT_WIDTH, width - 120);
-        const contentX = Math.round((width - contentWidth) / 2);
 
-        this._clockBox.set_position(contentX, 92);
-        this._clockBox.set_size(contentWidth, 300);
+        // Clock: screen centre.
+        this._clockBox.set_position(
+            Math.round((width - CLOCK_WIDTH) / 2),
+            Math.round(height / 2 - 140));
+        this._clockBox.set_size(CLOCK_WIDTH, CLOCK_HEIGHT);
 
-        if (this._statusActor) {
-            this._statusActor.set_position(width - 300, 42);
-            this._statusActor.set_size(260, 30);
+        // Battery card: top-right, aligned with the right column edge.
+        if (this._batteryActor) {
+            this._batteryActor.set_position(width - 100 - 240, 64);
+            this._batteryActor.set_size(240, 64);
         }
 
-        let y = 402;
+        // Notifications: left column.
+        if (this._notificationsActor) {
+            this._notificationsActor.set_position(LEFT_X, 280);
+            this._notificationsActor.set_size(
+                Math.min(LEFT_WIDTH, width - 2 * LEFT_X),
+                Math.max(120, height - 340));
+        }
+
+        // Controls, media and downloads: right column.
+        const rightX = width - 100 - RIGHT_WIDTH;
+        let rightY = 300;
+
         if (this._controlsActor) {
             const visible = this._controlsActor.visible;
-            this._controlsActor.set_position(contentX, y);
-            this._controlsActor.set_size(contentWidth, 180);
+            this._controlsActor.set_position(rightX, rightY);
+            this._controlsActor.set_size(RIGHT_WIDTH, 180);
             if (visible)
-                y += 192;
+                rightY += 192;
         }
         if (this._mediaActor) {
             const visible = this._mediaActor.visible;
-            this._mediaActor.set_position(contentX, y);
-            this._mediaActor.set_size(contentWidth, 100);
+            this._mediaActor.set_position(rightX, rightY);
+            this._mediaActor.set_size(RIGHT_WIDTH, 100);
             if (visible)
-                y += 112;
+                rightY += 112;
         }
-        if (this._notificationsActor) {
-            const top = y + 8;
-            const notifWidth = Math.min(640, contentWidth);
-            const notifX = contentX + Math.round((contentWidth - notifWidth) / 2);
-            this._notificationsActor.set_position(notifX, top);
-            this._notificationsActor.set_size(notifWidth,
-                Math.max(80, height - top - 72));
+        if (this._downloadsActor) {
+            const visible = this._downloadsActor.visible;
+            let downloadHeight = 140;
+            try {
+                const preferred = this._downloadsActor.get_preferred_height(
+                    RIGHT_WIDTH);
+                const natural = Array.isArray(preferred)
+                    ? preferred[1] : preferred;
+                if (Number.isFinite(natural) && natural > 0)
+                    downloadHeight = clamp(Math.ceil(natural), 100, 240);
+            } catch (_e) {}
+            this._downloadsActor.set_position(rightX, rightY);
+            this._downloadsActor.set_size(RIGHT_WIDTH, downloadHeight);
+            if (visible)
+                rightY += downloadHeight + 12;
+        }
+
+        // Glass-opacity slider: bottom-right.
+        if (this._glassSliderActor) {
+            this._glassSliderActor.set_position(width - 100 - 320, height - 96);
+            this._glassSliderActor.set_size(320, 40);
         }
     }
 

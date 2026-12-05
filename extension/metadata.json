@@ -4,6 +4,6 @@
   "description": "iPadOS-style four-finger cover sheet with liquid glass notifications. Visual shade only, not a secure lock.",
   "shell-version": ["50"],
   "session-modes": ["user"],
-  "version": 1,
+  "version": 2,
   "url": "https://github.com/mujiuye506-del/rin-shade"
 }

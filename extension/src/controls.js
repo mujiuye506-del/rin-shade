@@ -156,6 +156,19 @@ export class ControlsPanel {
         return this._statusActor;
     }
 
+    attachBattery(actor) {
+        if (!actor || !this._actor)
+            return;
+        if (actor.get_parent() === this._actor)
+            return;
+        try {
+            actor.x_expand = true;
+            this._actor.insert_child_at_index(actor, 0);
+        } catch (e) {
+            logError(e, 'Rin Shade controls: failed to attach battery row');
+        }
+    }
+
     setGlassOpacity(value) {
         this._glassOpacity = Math.min(1, Math.max(0, Number(value)));
         if (!this._actor)

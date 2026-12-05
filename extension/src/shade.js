@@ -15,7 +15,7 @@ const CLOCK_WIDTH = 900;
 const CLOCK_HEIGHT = 300;
 const LEFT_X = 100;
 const LEFT_WIDTH = 620;
-const RIGHT_WIDTH = 520;
+const RIGHT_WIDTH = 480;
 
 export class Shade {
     constructor(app) {
@@ -400,14 +400,14 @@ export class Shade {
 
         // Controls, media and downloads: right column.
         const rightX = width - 100 - RIGHT_WIDTH;
-        let rightY = 300;
+        let rightY = 280;
 
         if (this._controlsActor) {
             const visible = this._controlsActor.visible;
             this._controlsActor.set_position(rightX, rightY);
-            this._controlsActor.set_size(RIGHT_WIDTH, 180);
+            this._controlsActor.set_size(RIGHT_WIDTH, 230);
             if (visible)
-                rightY += 192;
+                rightY += 242;
         }
         if (this._mediaActor) {
             const visible = this._mediaActor.visible;

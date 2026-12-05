@@ -15,3 +15,6 @@ screenshots/
 *_backup_*.md
 archive/
 *.bak
+
+# Store/release artifacts
+dist/

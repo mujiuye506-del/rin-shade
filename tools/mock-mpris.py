@@ -40,8 +40,8 @@ class MockPlayer(dbus.service.Object):
                 {
                     "mpris:trackid": dbus.ObjectPath("/org/rin/test/track/1"),
                     "mpris:length": dbus.Int64(240_000_000),
-                    "xesam:title": "夜の鈴",
-                    "xesam:artist": dbus.Array(["Kagura Rin"], signature="s"),
+                    "xesam:title": "Liquid Glass",
+                    "xesam:artist": dbus.Array(["Rin Shade Demo"], signature="s"),
                     "xesam:album": "Shrine Fox",
                     "mpris:artUrl": "",
                 },
@@ -107,13 +107,13 @@ class MockPlayer(dbus.service.Object):
 
     @dbus.service.method(PLAYER_IFACE)
     def Next(self):
-        self._props["xesam:title"] = "次の鈴"
+        self._props["xesam:title"] = "Next Demo"
         self.PropertiesChanged(
             PLAYER_IFACE, {"Metadata": self._props["Metadata"]}, [])
 
     @dbus.service.method(PLAYER_IFACE)
     def Previous(self):
-        self._props["xesam:title"] = "前の鈴"
+        self._props["xesam:title"] = "Previous Demo"
         self.PropertiesChanged(
             PLAYER_IFACE, {"Metadata": self._props["Metadata"]}, [])
 

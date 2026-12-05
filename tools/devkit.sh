@@ -27,6 +27,13 @@ fi
 HOST_SCREEN_WP="$(gsettings get org.gnome.desktop.screensaver picture-uri 2>/dev/null | sed -e "s/^'//" -e "s/'$//")"
 HOST_BG_WP="$(gsettings get org.gnome.desktop.background picture-uri-dark 2>/dev/null | sed -e "s/^'//" -e "s/'$//")"
 
+# Optional demo wallpaper for screenshots (keeps the user's real wallpaper
+# out of public previews).
+if [ -n "${RIN_WALLPAPER:-}" ]; then
+    HOST_SCREEN_WP="${RIN_WALLPAPER}"
+    HOST_BG_WP="${RIN_WALLPAPER}"
+fi
+
 export XDG_DATA_HOME="${DATA}"
 export XDG_CONFIG_HOME="${CONFIG}"
 export XDG_CACHE_HOME="${CACHE}"

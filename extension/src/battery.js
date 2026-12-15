@@ -6,11 +6,12 @@
 // leaves placeholder text and never breaks the shell.
 
 import Clutter from 'gi://Clutter';
+import GObject from 'gi://GObject';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
 
-import {makeBox} from './layout.js';
+import {makeBox, glassStyle} from './layout.js';
 import {SignalSet} from './signals.js';
 
 const UPOWER_NAME = 'org.freedesktop.UPower';
@@ -88,6 +89,15 @@ export class BatteryCard {
         return this._actor;
     }
 
+    bindSummary(box, icon, percent) {
+        if (!this._ready)
+            return;
+        const sync = GObject.BindingFlags.SYNC_CREATE;
+        this._actor.bind_property('visible', box, 'visible', sync);
+        this._icon.bind_property('icon-name', icon, 'icon-name', sync);
+        this._percentLabel.bind_property('text', percent, 'text', sync);
+    }
+
     setGlassOpacity(value) {
         this._glassOpacity = Math.min(1, Math.max(0, Number(value)));
         this._applyGlassStyle();
@@ -113,11 +123,7 @@ export class BatteryCard {
                     'border: none; border-radius: 0; padding: 0;');
                 return;
             }
-            const v = this._glassOpacity;
-            this._actor.set_style(
-                'background-gradient-direction: vertical; ' +
-                `background-gradient-start: rgba(255,255,255,${(0.07 * v).toFixed(3)}); ` +
-                `background-gradient-end: rgba(255,255,255,${(0.025 * v).toFixed(3)});`);
+            this._actor.set_style(glassStyle(this._glassOpacity));
         } catch (_e) {
             // actor torn down between the null check and set_style
         }

@@ -1,5 +1,6 @@
 // One-time wallpaper decode + blur, uploaded as a St.ImageContent texture.
 
+import {adaptGlass} from './layout.js';
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
 import GdkPixbuf from 'gi://GdkPixbuf';
@@ -7,16 +8,14 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
 
-const TARGET_WIDTH = 800;
-const TARGET_HEIGHT = 500;
-const BLUR_RADIUS = 6;
+const MAX_SIDE = 900;
+const BLUR_RADIUS = 3;
 const BLUR_PASSES = 2;
 
 export class Wallpaper {
-    constructor(actor, onLoaded = null) {
+    constructor(actor, onChange) {
+        this._onChange = onChange;
         this._actor = actor;
-        this._pixbuf = null;
-        this._onLoaded = onLoaded;
         this._destroyed = false;
         this._generation = 0;
 
@@ -50,67 +49,52 @@ export class Wallpaper {
             const path = this._resolvePath();
             if (!path)
                 return;
-            const [format, srcWidth, srcHeight] =
-                GdkPixbuf.Pixbuf.get_file_info(path);
-            if (!format || !srcWidth || !srcHeight)
-                return;
-
-            const scale = Math.max(
-                TARGET_WIDTH / srcWidth,
-                TARGET_HEIGHT / srcHeight);
-            const scaledWidth = Math.max(TARGET_WIDTH,
-                Math.round(srcWidth * scale));
-            const scaledHeight = Math.max(TARGET_HEIGHT,
-                Math.round(srcHeight * scale));
-
             const scaled = GdkPixbuf.Pixbuf.new_from_file_at_scale(
-                path, scaledWidth, scaledHeight, true);
-            const x = Math.floor((scaledWidth - TARGET_WIDTH) / 2);
-            const y = Math.floor((scaledHeight - TARGET_HEIGHT) / 2);
-            const cropped = scaled.new_subpixbuf(
-                x, y, TARGET_WIDTH, TARGET_HEIGHT);
-
-            const rgba = extractRgba(cropped);
-            boxBlur(rgba, TARGET_WIDTH, TARGET_HEIGHT,
-                BLUR_RADIUS, BLUR_PASSES);
+                path, MAX_SIDE, MAX_SIDE, true);
+            const width = scaled.get_width();
+            const height = scaled.get_height();
+            const rgba = extractRgba(scaled);
+            boxBlur(rgba, width, height, BLUR_RADIUS, BLUR_PASSES);
 
             if (generation !== this._generation || this._destroyed)
                 return;
-
-            try {
-                this._pixbuf = GdkPixbuf.Pixbuf.new_from_bytes(
-                    GLib.Bytes.new(rgba),
-                    GdkPixbuf.Colorspace.RGB, true, 8,
-                    TARGET_WIDTH, TARGET_HEIGHT, TARGET_WIDTH * 4);
-                log(`Rin Shade: wallpaper loaded from ${path}`);
-                this._onLoaded?.();
-            } catch (e) {
-                logError(e, 'Rin Shade: wallpaper pixbuf creation failed');
-            }
 
             const coglContext = global.stage.context
                 .get_backend()
                 .get_cogl_context();
             const bytes = GLib.Bytes.new(rgba);
             const content = St.ImageContent.new_with_preferred_size(
-                TARGET_WIDTH, TARGET_HEIGHT);
+                width, height);
             content.set_bytes(
                 coglContext,
                 bytes,
                 Cogl.PixelFormat.RGBA_8888,
-                TARGET_WIDTH,
-                TARGET_HEIGHT,
-                TARGET_WIDTH * 4);
+                width,
+                height,
+                width * 4);
 
+            adaptGlass(rgba);
+            this._onChange();
+            this._aspect = width / height;
             this._actor.set_content(content);
             this._actor.set_content_gravity(Clutter.ContentGravity.RESIZE_FILL);
+            if (this._bounds)
+                this.fit(this._bounds);
         } catch (e) {
             logError(e, 'Rin Shade: could not load wallpaper');
         }
     }
 
-    getBlurredPixbuf() {
-        return this._pixbuf;
+    // Cover the monitor without stretching or re-decoding on monitor changes.
+    fit(bounds) {
+        this._bounds = bounds;
+        if (!this._aspect)
+            return;
+        const {width, height} = bounds;
+        const w = Math.max(width, Math.ceil(height * this._aspect));
+        const h = Math.max(height, Math.ceil(width / this._aspect));
+        this._actor.set_size(w, h);
+        this._actor.set_position(Math.floor((width - w) / 2), Math.floor((height - h) / 2));
     }
 
     _resolvePath() {
@@ -170,8 +154,6 @@ export class Wallpaper {
             } catch (_e) {}
         }
         this._actor = null;
-        this._pixbuf = null;
-        this._onLoaded = null;
     }
 }
 

@@ -11,7 +11,7 @@ import GLib from 'gi://GLib';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 
-import {makeBox} from './layout.js';
+import {makeBox, glassStyle} from './layout.js';
 
 const POLL_INTERVAL_MS = 3000;
 const MAX_ROWS = 4;
@@ -783,17 +783,4 @@ function isTempDownloadName(name) {
             return true;
     }
     return false;
-}
-
-function glassStyle(opacity) {
-    const start = formatAlpha(0.07 * opacity);
-    const end = formatAlpha(0.025 * opacity);
-    return 'background-gradient-direction: vertical; ' +
-        `background-gradient-start: rgba(255,255,255,${start}); ` +
-        `background-gradient-end: rgba(255,255,255,${end});`;
-}
-
-function formatAlpha(value) {
-    const fixed = (Math.round(value * 100000) / 100000).toFixed(5);
-    return fixed.replace(/0+$/, '').replace(/\.$/, '');
 }

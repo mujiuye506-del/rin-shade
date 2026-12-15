@@ -12,9 +12,9 @@
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 
+import {releaseTarget} from './motion.js';
 import {CONFIG} from './config.js';
 
-const DIRECTION_LOCK = 16; // unaccelerated touchpad units
 const VELOCITY_WINDOW_MS = 150;
 
 export class GestureController {
@@ -39,7 +39,7 @@ export class GestureController {
             const real = controller._orig.call(this);
             try {
                 const masked = controller._maskFingerCount(real);
-                if (controller._active && controller._app?._log) {
+                if (CONFIG.DEBUG_LOG && controller._active && controller._app?._log) {
                     try {
                         if (this.get_gesture_phase() ===
                             Clutter.TouchpadGesturePhase.BEGIN) {
@@ -113,8 +113,8 @@ export class GestureController {
         return realCount;
     }
 
-    _ownsGesture() {
-        return this._app.modalActive || this._app.canOwnFourFinger();
+    cancel() {
+        this._gesture = null;
     }
 
     _onTouchpadEvent(event, fromShade) {
@@ -146,22 +146,19 @@ export class GestureController {
         const owns = this._app.modalActive || this._app.canOwnFourFinger();
 
         if (phase === Clutter.TouchpadGesturePhase.BEGIN) {
-            if (this._app._log) {
+            if (CONFIG.DEBUG_LOG && this._app._log) {
                 this._app._log(
                     `event BEGIN fromShade=${fromShade} real=${fingers} ` +
                     `modal=${this._app.modalActive} canOwn=${this._app.canOwnFourFinger()}`);
             }
             if (!owns)
                 return Clutter.EVENT_PROPAGATE;
-            if (this._gesture) {
-                // A new gesture began before the previous END arrived; adopt
-                // the current visual progress and restart cleanly.
-                this._begin(time);
-                return Clutter.EVENT_STOP;
-            }
-            if (fingers !== CONFIG.FINGER_COUNT)
+            if (fingers !== CONFIG.FINGER_COUNT) {
+                if (this._gesture)
+                    this._end(time, true);
                 return Clutter.EVENT_PROPAGATE;
-            this._begin(time);
+            }
+            this._begin();
             return Clutter.EVENT_STOP;
         }
 
@@ -181,7 +178,7 @@ export class GestureController {
         return Clutter.EVENT_STOP;
     }
 
-    _begin(time) {
+    _begin() {
         const base = this._app.progress;
         this._gesture = {
             started: false,
@@ -190,11 +187,12 @@ export class GestureController {
             base,
             accX: 0,
             accY: 0,
-            progress: base,
+            position: base * CONFIG.GESTURE_OPEN_TRAVEL,
             samples: [],
-            lastTime: time,
+            holdPosition: null,
+            holdSince: 0,
         };
-        if (this._app._log) {
+        if (CONFIG.DEBUG_LOG && this._app._log) {
             this._app._log(`four-finger BEGIN base=${base.toFixed(3)} modal=${this._app.modalActive}`);
         }
     }
@@ -211,7 +209,7 @@ export class GestureController {
         if (!gesture.locked) {
             const distance = Math.sqrt(
                 gesture.accX * gesture.accX + gesture.accY * gesture.accY);
-            if (distance < DIRECTION_LOCK)
+            if (distance < CONFIG.GESTURE_DIRECTION_LOCK)
                 return;
             gesture.locked = true;
 
@@ -239,24 +237,30 @@ export class GestureController {
                 gesture.ignored = true;
                 return;
             }
+            // The previous snap can advance between BEGIN and direction lock.
+            gesture.base = this._app.progress;
+            gesture.position = gesture.base * CONFIG.GESTURE_OPEN_TRAVEL + gesture.accY;
             gesture.started = true;
-            if (this._app._log) {
+            if (CONFIG.DEBUG_LOG && this._app._log) {
                 this._app._log(
                     `four-finger gesture locked (down=${movingDown}, dy=${dy.toFixed(2)})`);
             }
+        } else {
+            gesture.position += dy;
         }
 
-        if (!gesture.started)
-            return;
-
-        // dy is the physical finger movement (positive downward on libinput).
-        // Follow it directly so the shade tracks the hand.
-        const progress = clamp(
-            gesture.base + gesture.accY / CONFIG.GESTURE_OPEN_TRAVEL,
-            0,
-            1);
-        gesture.progress = progress;
-        gesture.samples.push({time, acc: gesture.accY});
+        // Saturate at either edge so reverse motion takes effect immediately.
+        const travel = CONFIG.GESTURE_OPEN_TRAVEL;
+        gesture.position = clamp(gesture.position, 0, travel);
+        const progress = gesture.position / travel;
+        // Tiny touchpad jitter while lifting must not reset a deliberate hold.
+        if (gesture.holdPosition === null || Math.abs(progress - gesture.holdPosition) >= 0.01) {
+            gesture.holdPosition = progress;
+            gesture.holdSince = time;
+        }
+        // Ignore zero-motion updates from devices that keep reporting a hold.
+        if (dy !== 0)
+            gesture.samples.push({time, acc: gesture.accY});
         while (gesture.samples.length > 2 &&
                time - gesture.samples[0].time > VELOCITY_WINDOW_MS) {
             gesture.samples.shift();
@@ -271,33 +275,17 @@ export class GestureController {
         if (!gesture || !gesture.started || gesture.ignored)
             return;
 
-        let velocity = 0; // progress per millisecond
-        if (gesture.samples.length >= 2) {
+        const last = gesture.samples.at(-1);
+        const pause = (time - gesture.holdSince) >>> 0;
+        let velocity = 0;
+        if (!cancelled && gesture.samples.length >= 2 && pause < CONFIG.PEEK_HOLD_MS) {
             const first = gesture.samples[0];
-            const last = gesture.samples[gesture.samples.length - 1];
-            const dt = Math.max(1, last.time - first.time);
-            velocity = ((last.acc - first.acc) / dt) /
-                CONFIG.GESTURE_OPEN_TRAVEL;
+            const dt = Math.max(1, (last.time - first.time) >>> 0);
+            velocity = (last.acc - first.acc) / dt / CONFIG.GESTURE_OPEN_TRAVEL;
         }
-
-        const progress = this._app.progress;
-        let open;
-        if (cancelled) {
-            open = progress > 0.5;
-        } else if (gesture.base < 0.5) {
-            open = progress > CONFIG.GESTURE_MIN_THRESHOLD ||
-                velocity > CONFIG.GESTURE_VELOCITY_THRESHOLD;
-        } else {
-            open = !(progress < CONFIG.GESTURE_CLOSE_THRESHOLD ||
-                velocity < -CONFIG.GESTURE_VELOCITY_THRESHOLD);
-        }
-
-        if (this._app._log) {
-            this._app._log(
-                `four-finger END progress=${progress.toFixed(3)} ` +
-                `velocity=${velocity.toFixed(4)} open=${open} cancelled=${cancelled}`);
-        }
-        this._app.dragEnd(open);
+        const target = releaseTarget(gesture.base, this._app.progress,
+            velocity, pause, cancelled);
+        this._app.dragEnd(target, velocity);
     }
 }
 

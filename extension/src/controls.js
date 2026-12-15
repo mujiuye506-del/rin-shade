@@ -13,12 +13,12 @@ import St from 'gi://St';
 import {getMixerControl} from 'resource:///org/gnome/shell/ui/status/volume.js';
 
 import {CSS} from './config.js';
-import {makeBox} from './layout.js';
+import {makeBox, glassStyle} from './layout.js';
 import {SignalSet} from './signals.js';
 
 const TRACK_HEIGHT = 22;
-const FILL_HEIGHT = 6;
-const KNOB_SIZE = 18;
+const FILL_HEIGHT = 8;
+const KNOB_SIZE = 16;
 const DBUS_TIMEOUT_MS = 5000;
 
 const PROPERTIES_IFACE = 'org.freedesktop.DBus.Properties';
@@ -173,11 +173,7 @@ export class ControlsPanel {
         this._glassOpacity = Math.min(1, Math.max(0, Number(value)));
         if (!this._actor)
             return;
-        const v = this._glassOpacity;
-        this._actor.set_style(
-            'background-gradient-direction: vertical; ' +
-            `background-gradient-start: rgba(255,255,255,${(0.07 * v).toFixed(3)}); ` +
-            `background-gradient-end: rgba(255,255,255,${(0.025 * v).toFixed(3)});`);
+        this._actor.set_style(glassStyle(this._glassOpacity));
     }
 
     // ---- lifecycle -----------------------------------------------------
@@ -283,12 +279,13 @@ export class ControlsPanel {
     _buildToggles() {
         this._toggleRow = makeBox({
             orientation: Clutter.Orientation.HORIZONTAL,
-            spacing: 14,
-            x_align: Clutter.ActorAlign.START,
+            spacing: 12,
+            x_expand: true,
             y_align: Clutter.ActorAlign.START,
             visible: false,
         });
 
+        this._toggleRow.layout_manager.homogeneous = true;
         const wifi = this._makeToggle('network-wireless-symbolic', 'Wi-Fi');
         this._wifiButton = wifi.button;
         this._wifiToggleIcon = wifi.icon;
@@ -307,16 +304,15 @@ export class ControlsPanel {
     _makeToggle(iconName, labelText) {
         const icon = new St.Icon({
             icon_name: iconName,
-            icon_size: 24,
-            x_align: Clutter.ActorAlign.CENTER,
+            icon_size: 21,
+            y_align: Clutter.ActorAlign.CENTER,
         });
         const label = new St.Label({
             text: labelText,
-            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
         });
         const box = makeBox({
-            orientation: Clutter.Orientation.VERTICAL,
-            spacing: 2,
+            spacing: 10,
             x_align: Clutter.ActorAlign.CENTER,
         });
         box.add_child(icon);
@@ -326,6 +322,7 @@ export class ControlsPanel {
             style_class: CSS.toggle,
             child: box,
             reactive: true,
+            x_expand: true,
             can_focus: true,
         });
         button.accessible_name = labelText;
@@ -1233,7 +1230,17 @@ export class SliderRow {
             height: TRACK_HEIGHT,
         });
         this._track.accessible_name = accessibleName;
+        this._track.connect('key-press-event', (_actor, event) => {
+            const key = event.get_key_symbol();
+            if (key !== Clutter.KEY_Left && key !== Clutter.KEY_Right)
+                return Clutter.EVENT_PROPAGATE;
+            const step = key === Clutter.KEY_Right ? 0.05 : -0.05;
+            this._commitValue(clamp(this._value + step, 0, 1));
+            return Clutter.EVENT_STOP;
+        });
 
+        this._rail = new St.Widget({style_class: 'rin-slider-rail'});
+        this._track.add_child(this._rail);
         this._fill = new St.Widget({
             style_class: CSS.sliderFill,
             reactive: false,
@@ -1301,13 +1308,12 @@ export class SliderRow {
         const height = this._track.height || TRACK_HEIGHT;
         const fillHeight = Math.min(FILL_HEIGHT, height);
 
-        this._fill.set_position(0, Math.round((height - fillHeight) / 2));
-        this._fill.set_size(Math.round(width * this._value), fillHeight);
-
-        const knobX = Math.round(clamp(
-            width * this._value - KNOB_SIZE / 2,
-            0,
-            Math.max(0, width - KNOB_SIZE)));
+        const y = Math.round((height - fillHeight) / 2);
+        this._rail.set_position(0, y);
+        this._rail.set_size(width, fillHeight);
+        this._fill.set_position(0, y);
+        const knobX = Math.round(Math.max(0, width - KNOB_SIZE) * this._value);
+        this._fill.set_size(knobX + KNOB_SIZE / 2, fillHeight);
         const knobY = Math.round((height - KNOB_SIZE) / 2);
         this._knob.set_size(KNOB_SIZE, KNOB_SIZE);
         this._knob.set_position(knobX, knobY);
@@ -1365,14 +1371,13 @@ export class SliderRow {
 
         const padding = Math.min(KNOB_SIZE / 2, width / 2);
         const usable = Math.max(1, width - padding * 2);
-        const value = clamp((x - padding) / usable, 0, 1);
+        this._commitValue(clamp((x - padding) / usable, 0, 1));
+    }
 
+    _commitValue(value) {
         if (Math.abs(value - this._value) < 0.0001)
             return;
-
-        this._value = value;
-        this._syncGeometry();
-        this._valueLabel.text = `${Math.round(this._value * 100)}%`;
+        this.setValue(value);
 
         try {
             this._onUserChange?.(this._value);

@@ -11,10 +11,14 @@ export const CONFIG = {
     GESTURE_CLOSE_THRESHOLD: 0.74,
     GESTURE_VELOCITY_THRESHOLD: 0.006, // progress / ms
     SNAP_MIN_MS: 140,
-    SNAP_MAX_MS: 340,
+    SNAP_MAX_MS: 580,
+    EDGE_RADIUS: 36,
+    PEEK: 0.28, // logical gesture position, independent of row height
+    PEEK_HOLD_MS: 110,
 
     // Debug / development
-    DEBUG_LOG: true,
+    // 平时保持 false：true 会为每个手势事件写一条日志，曾把 user.log 灌到 68G。
+    DEBUG_LOG: false,
     DBUS_NAME: 'org.rin.Shade',
     DBUS_PATH: '/org/rin/Shade',
 

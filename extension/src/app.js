@@ -7,6 +7,7 @@ import Shell from 'gi://Shell';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {snapTiming, settle} from './motion.js';
 import {CONFIG} from './config.js';
 import {SignalSet} from './signals.js';
 import {Shade} from './shade.js';
@@ -26,6 +27,7 @@ export const STATE = {
     DRAGGING: 'dragging',
     OPENING: 'opening',
     OPEN: 'open',
+    PEEK: 'peek',
     CLOSING: 'closing',
 };
 
@@ -57,7 +59,6 @@ export class RinShadeApp {
         this._progress = 0;
         this._timeline = null;
         this._fallbackId = 0;
-        this._timerAnimId = 0;
         this._animToken = 0;
         this._watchdogId = 0;
         this._lastDragAt = 0;
@@ -91,6 +92,7 @@ export class RinShadeApp {
             notifications: this._notifications.actor,
         });
 
+        this._shade.peek.connectSources(this._battery, this._media, this._notifications);
         this._notifications.enable();
         this._media.enable();
         this._controls.enable();
@@ -155,6 +157,7 @@ export class RinShadeApp {
         this._cancelAnimation();
         if (!this._ensureShadeShown())
             return false;
+        this._shade.beginDrag();
         this._state = STATE.DRAGGING;
         this._lastDragAt = GLib.get_monotonic_time() / 1000;
         return true;
@@ -169,18 +172,13 @@ export class RinShadeApp {
         this._setProgress(progress);
     }
 
-    dragEnd(open) {
-        if (this._destroyed)
+    dragEnd(target, velocity = 0) {
+        if (this._destroyed || !this.modalActive)
             return;
-        this._lastDragAt = GLib.get_monotonic_time() / 1000;
-        const target = open ? 1 : 0;
-        const distance = Math.abs(target - this._progress);
-        const duration = clamp(
-            150 + distance * 220,
-            CONFIG.SNAP_MIN_MS,
-            CONFIG.SNAP_MAX_MS);
-        this._animateTo(target, duration,
-            open ? STATE.OPENING : STATE.CLOSING);
+        const delta = target - this._progress;
+        const {duration, tangent} = snapTiming(delta, velocity,
+            CONFIG.SNAP_MIN_MS, CONFIG.SNAP_MAX_MS);
+        this._animateTo(target, duration, tangent);
     }
 
     openFromDebug() {
@@ -188,7 +186,7 @@ export class RinShadeApp {
             return;
         if (!this._ensureShadeShown())
             return;
-        this._animateTo(1, 280, STATE.OPENING);
+        this.dragEnd(1);
     }
 
     setProgressFromDebug(progress) {
@@ -201,7 +199,8 @@ export class RinShadeApp {
         if (!this._ensureShadeShown())
             return;
         this._cancelAnimation();
-        this._state = STATE.OPEN;
+        this._shade.beginDrag();
+        this._state = progress === CONFIG.PEEK ? STATE.PEEK : STATE.OPEN;
         this._setProgress(progress);
     }
 
@@ -225,58 +224,58 @@ export class RinShadeApp {
             this._shade.setProgress(this._progress);
     }
 
-    _animateTo(target, duration, endState) {
+    _animateTo(target, duration, tangent) {
         this._cancelAnimation();
-        const token = ++this._animToken;
+        const token = this._animToken;
         const start = this._progress;
         const delta = target - start;
-        const durationMs = Math.max(1, Math.round(duration));
-
-        this._state = endState === STATE.OPENING ? STATE.OPENING : STATE.CLOSING;
-
-        if (Math.abs(delta) < 0.0001) {
-            this._finishAnimation(endState);
+        this._state = delta < 0 ? STATE.CLOSING : STATE.OPENING;
+        this._shade.beginSnap(target);
+        if (Math.abs(delta) < 0.001 || !this._shade.motionEnabled) {
+            this._finishAnimation(target);
             return;
         }
 
-        // Clutter.Timeline in GNOME 50 needs an explicit frame clock; a small
-        // GLib-driven animation is stable in both the live and headless shells.
-        this._runTimerAnimation(token, start, delta, durationMs, endState);
-    }
+        const finish = () => {
+            if (token !== this._animToken)
+                return;
+            this._cancelAnimation();
+            this._finishAnimation(target);
+        };
 
-    _runTimerAnimation(token, start, delta, durationMs, endState) {
-        const startTime = GLib.get_monotonic_time() / 1000;
-        this._timerAnimId = GLib.timeout_add(
-            GLib.PRIORITY_DEFAULT, 8, () => {
-                if (token !== this._animToken) {
-                    this._timerAnimId = 0;
-                    return GLib.SOURCE_REMOVE;
-                }
-                const elapsed = GLib.get_monotonic_time() / 1000 - startTime;
-                const t = Math.min(1, elapsed / durationMs);
-                this._setProgress(start + delta * easeOutCubic(t));
-                if (t >= 1) {
-                    this._timerAnimId = 0;
-                    this._setProgress(start + delta);
-                    this._finishAnimation(endState);
-                    return GLib.SOURCE_REMOVE;
-                }
-                return GLib.SOURCE_CONTINUE;
+        // The actor supplies the monitor frame clock. Always release the
+        // modal grab even if the monitor disappears during a transition.
+        this._fallbackId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
+            duration + 160, () => {
+                this._fallbackId = 0;
+                finish();
+                return GLib.SOURCE_REMOVE;
             });
+        try {
+            this._timeline = Clutter.Timeline.new_for_actor(this._shade.actor, duration);
+            this._timeline.connect('new-frame', (_timeline, elapsed) => {
+                if (token !== this._animToken)
+                    return;
+                const t = Math.min(1, elapsed / duration);
+                this._setProgress(start + delta * settle(t, tangent));
+            });
+            this._timeline.connect('completed', finish);
+            this._timeline.start();
+        } catch (e) {
+            logError(e, 'Rin Shade: cannot start transition');
+            finish();
+        }
     }
 
-    _finishAnimation(endState) {
+    _finishAnimation(target) {
         if (this._destroyed)
             return;
-        if (endState === STATE.OPENING) {
-            this._state = STATE.OPEN;
-            this._setProgress(1);
-        } else if (endState === STATE.CLOSING) {
-            this._state = STATE.HIDDEN;
-            this._setProgress(0);
-            this._shade?.hide();
-            this._modal?.pop();
+        if (target === 0) {
+            this.forceClose('settled');
+            return;
         }
+        this._state = target === CONFIG.PEEK ? STATE.PEEK : STATE.OPEN;
+        this._setProgress(target);
     }
 
     _cancelAnimation() {
@@ -285,15 +284,8 @@ export class RinShadeApp {
             GLib.source_remove(this._fallbackId);
             this._fallbackId = 0;
         }
-        if (this._timerAnimId) {
-            GLib.source_remove(this._timerAnimId);
-            this._timerAnimId = 0;
-        }
         if (this._timeline) {
-            try {
-                this._timeline.stop();
-                this._timeline.destroy();
-            } catch (_e) {}
+            this._timeline.stop();
             this._timeline = null;
         }
     }
@@ -302,12 +294,14 @@ export class RinShadeApp {
         if (this._destroyed)
             return;
         this._log(`forceClose: ${reason}`);
+        this._gesture?.cancel();
         this._cancelAnimation();
         this._state = STATE.HIDDEN;
         this._progress = 0;
         try {
             this._shade?.setProgress(0);
             this._shade?.hide();
+            this._notifications?.collapseAll();
         } catch (_e) {}
         try {
             this._modal?.pop();
@@ -322,8 +316,9 @@ export class RinShadeApp {
         try {
             if (this._state === STATE.DRAGGING && this._lastDragAt &&
                 (GLib.get_monotonic_time() / 1000 - this._lastDragAt) > 3000) {
+                this._gesture.cancel();
                 if (this._progress > 0.5)
-                    this.dragEnd(true);
+                    this.dragEnd(1);
                 else
                     this.forceClose('watchdog-stuck-gesture');
             }
@@ -365,6 +360,10 @@ export class RinShadeApp {
     _onOverviewShowing() {
         if (this._state !== STATE.HIDDEN)
             this.forceClose('overview-showing');
+    }
+
+    refreshGlass() {
+        this.setGlassOpacity(this._glassOpacity, false);
     }
 
     setGlassOpacity(value, persist = true) {
@@ -565,8 +564,4 @@ export class RinShadeApp {
 
 function clamp(value, min, max) {
     return Math.min(max, Math.max(min, value));
-}
-
-function easeOutCubic(t) {
-    return 1 - Math.pow(1 - t, 3);
 }

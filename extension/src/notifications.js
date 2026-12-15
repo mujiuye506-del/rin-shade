@@ -8,13 +8,13 @@ import St from 'gi://St';
 import Clutter from 'gi://Clutter';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {Urgency} from 'resource:///org/gnome/shell/ui/messageTray.js';
 import * as Util from 'resource:///org/gnome/shell/misc/util.js';
 
 import {CONFIG, CSS} from './config.js';
 import {SignalSet} from './signals.js';
-import {makeBox} from './layout.js';
+import {makeBox, glassStyle} from './layout.js';
 
-const CRITICAL_URGENCY = 2;
 const RELATIVE_REFRESH_MS = 30000;
 
 export class NotificationBoard {
@@ -26,19 +26,26 @@ export class NotificationBoard {
         this._timeId = 0;
         this._cards = [];
         this._glassOpacity = 1;
+        this._expanded = new Set();
+        this._times = [];
 
         this.actor = makeBox({
             orientation: Clutter.Orientation.VERTICAL,
             style_class: 'rin-notifications',
-            x_align: Clutter.ActorAlign.CENTER,
-            spacing: 8,
+            x_expand: true,
+            spacing: 14,
         });
 
-        this._empty = new St.Label({
+        this._empty = makeBox({spacing: 10, style_class: 'rin-empty-row'});
+        this._empty.add_child(new St.Icon({
+            icon_name: 'preferences-system-notifications-symbolic',
+            icon_size: 20, y_align: Clutter.ActorAlign.CENTER,
+        }));
+        this._empty.add_child(new St.Label({
             text: '暂无通知',
             style_class: CSS.empty,
             x_align: Clutter.ActorAlign.CENTER,
-        });
+        }));
         this.actor.add_child(this._empty);
     }
 
@@ -52,7 +59,10 @@ export class NotificationBoard {
             GLib.PRIORITY_DEFAULT, RELATIVE_REFRESH_MS, () => {
                 if (!this._enabled)
                     return GLib.SOURCE_REMOVE;
-                this._scheduleRebuild(0);
+                for (const {timeLabel, notification} of this._times) {
+                    if (timeLabel)
+                        timeLabel.text = formatRelativeTime(notification.datetime);
+                }
                 return GLib.SOURCE_CONTINUE;
             });
     }
@@ -74,7 +84,7 @@ export class NotificationBoard {
     setGlassOpacity(value) {
         this._glassOpacity = Math.min(1, Math.max(0, Number(value)));
         for (const card of this._cards) {
-            if (card.notification)
+            if (card.group)
                 this._applyGlass(card.actor);
         }
     }
@@ -82,11 +92,7 @@ export class NotificationBoard {
     _applyGlass(actor) {
         if (!actor)
             return;
-        const v = this._glassOpacity;
-        actor.set_style(
-            'background-gradient-direction: vertical; ' +
-            `background-gradient-start: rgba(255,255,255,${(0.10 * v).toFixed(3)}); ` +
-            `background-gradient-end: rgba(255,255,255,${(0.035 * v).toFixed(3)});`);
+        actor.set_style(glassStyle(this._glassOpacity));
     }
 
     destroy() {
@@ -112,6 +118,10 @@ export class NotificationBoard {
                 () => this._scheduleRebuild());
 
             for (const notification of source.notifications) {
+                for (const field of ['title', 'body', 'datetime', 'urgency', 'gicon']) {
+                    this._signals.connect(notification, `notify::${field}`,
+                        () => this._scheduleRebuild());
+                }
                 this._signals.connect(notification, 'destroy',
                     () => this._scheduleRebuild());
                 this._signals.connect(notification, 'activated',
@@ -177,6 +187,11 @@ export class NotificationBoard {
         const overflow = groups.length - shown.length;
 
         this._clearCards();
+        this.onSummary?.(shown[0] ?? null);
+        for (const key of this._expanded) {
+            if (!shown.some(g => g.source.title === key && g.notifications.length > 1))
+                this._expanded.delete(key);
+        }
 
         if (shown.length === 0) {
             this._empty.show();
@@ -198,7 +213,20 @@ export class NotificationBoard {
         }
     }
 
+    expandLatest() {
+        const first = this._cards[0];
+        first?.expand?.(true, false);
+        this._app._shade.scrollToLatest();
+    }
+
+    collapseAll() {
+        for (const card of this._cards)
+            card.expand?.(false, false);
+        this._expanded.clear();
+    }
+
     _clearCards() {
+        this._times = [];
         for (const card of this._cards) {
             try {
                 card.actor?.destroy();
@@ -210,77 +238,115 @@ export class NotificationBoard {
         } catch (_e) {}
     }
 
-    _createCard({source, notifications}) {
-        const notification = notifications[0];
+    _createCard(group) {
+        const {source, notifications} = group;
         const count = notifications.length;
-
-        const card = new St.Button({
-            style_class: CSS.card,
-            x_expand: true,
-            can_focus: true,
-        });
-        if (notification.urgency === CRITICAL_URGENCY)
+        const card = makeBox({orientation: Clutter.Orientation.VERTICAL,
+            style_class: CSS.card, x_expand: true});
+        if (notifications.some(n => n.urgency === Urgency.CRITICAL))
             card.add_style_class_name(CSS.cardCritical);
         this._applyGlass(card);
+        const header = makeBox({spacing: 10, x_expand: true});
+        const gicon = notifications[0].gicon ?? source.icon;
+        header.add_child(new St.Icon({
+            ...(gicon ? {gicon} : {icon_name: 'preferences-system-notifications-symbolic'}),
+            fallback_icon_name: 'preferences-system-notifications-symbolic',
+            icon_size: 24, style_class: CSS.cardIcon, y_align: Clutter.ActorAlign.CENTER,
+        }));
+        const label = new St.Label({text: source.title || '通知', style_class: CSS.cardApp,
+            x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+        label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        header.add_child(label);
+        const record = {actor: card, group};
+        this._cards.push(record);
 
-        const root = makeBox({
-            orientation: Clutter.Orientation.VERTICAL,
-            style_class: 'rin-notification-inner',
-            spacing: 3,
-            x_expand: true,
-        });
-        card.set_child(root);
+        const top = new St.Button({child: header, can_focus: true,
+            style_class: 'rin-notice-head', x_expand: true});
+        card.add_child(top);
+        card.add_child(this._message(notifications[0], count === 1));
+        if (count === 1) {
+            top.can_focus = false;
+            top.connect('clicked', () => this._activate(notifications[0]));
+            return card;
+        }
 
-        const header = makeBox({
-            orientation: Clutter.Orientation.HORIZONTAL,
-            style_class: CSS.cardHeader,
-            spacing: 7,
-            x_expand: true,
-        });
+        const badge = makeBox({style_class: CSS.cardCount, spacing: 6,
+            y_align: Clutter.ActorAlign.CENTER});
+        badge.add_child(new St.Label({text: `${count} 条`}));
+        const arrow = new St.Icon({icon_size: 14, y_align: Clutter.ActorAlign.CENTER});
+        badge.add_child(arrow);
+        header.add_child(badge);
+
+        const fold = makeBox({orientation: Clutter.Orientation.VERTICAL,
+            x_expand: true, clip_to_allocation: true, visible: false});
+        card.add_child(fold);
+        const key = source.title;
+        let open = false;
+        let populated = false;
+        record.expand = (value, animate) => {
+            if (open === value && animate)
+                return;
+            open = value;
+            if (open) {
+                this._expanded.add(key);
+                if (!populated) {
+                    for (const item of notifications.slice(1))
+                        fold.add_child(this._message(item, false, true));
+                    populated = true;
+                }
+            } else {
+                this._expanded.delete(key);
+            }
+            arrow.icon_name = open ? 'pan-up-symbolic' : 'pan-down-symbolic';
+            top.accessible_name = `${open ? '收起' : '展开'}${key}的 ${count} 条通知`;
+            fold.remove_all_transitions();
+            const previous = fold.visible ? fold.height : 0;
+            fold.set_height(-1);
+            if (!animate || !this._app._shade.motionEnabled || !card.mapped) {
+                fold.visible = open;
+                fold.opacity = open ? 255 : 0;
+                return;
+            }
+            fold.show();
+            const natural = fold.get_preferred_height(Math.max(1, top.width))[1];
+            fold.height = previous;
+            fold.ease({
+                height: open ? natural : 0, opacity: open ? 255 : 0,
+                duration: open ? 230 : 170,
+                mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+                onComplete: () => {
+                    fold.visible = open;
+                    fold.set_height(-1);
+                },
+            });
+        };
+        top.connect('clicked', () => record.expand(!open, true));
+        record.expand(this._expanded.has(key), false);
+        return card;
+    }
+
+    _activate(notification) {
+        if (this._enabled)
+            this._app.closeAndActivate(() => notification.activate());
+    }
+
+    _message(notification, showActions, divider = false) {
+        const row = makeBox({orientation: Clutter.Orientation.VERTICAL, x_expand: true,
+            style_class: divider ? 'rin-message-extra' : 'rin-message'});
+        const button = new St.Button({can_focus: true, x_expand: true,
+            style_class: 'rin-message-button'});
+        const root = makeBox({orientation: Clutter.Orientation.VERTICAL, spacing: 2, x_expand: true});
+        const header = makeBox({spacing: 8, x_expand: true});
         root.add_child(header);
-
-        let icon;
-        try {
-            icon = new St.Icon({
-                gicon: source.icon ?? notification.gicon ?? null,
-                icon_name: (source.icon || notification.gicon)
-                    ? null : 'application-x-executable-symbolic',
-                fallback_icon_name: 'application-x-executable-symbolic',
-                icon_size: 22,
-                style_class: CSS.cardIcon,
-                y_align: Clutter.ActorAlign.CENTER,
-            });
-        } catch (_e) {
-            icon = new St.Icon({
-                icon_name: 'application-x-executable-symbolic',
-                icon_size: 22,
-                style_class: CSS.cardIcon,
-            });
-        }
-        header.add_child(icon);
-
-        const appLabel = new St.Label({
-            text: source.title || '通知',
-            style_class: CSS.cardApp,
-            x_expand: true,
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        header.add_child(appLabel);
-
-        if (count > 1) {
-            header.add_child(new St.Label({
-                text: `${count} 条`,
-                style_class: CSS.cardCount,
-                y_align: Clutter.ActorAlign.CENTER,
-            }));
-        }
-
+        button.set_child(root);
+        row.add_child(button);
+        button.connect('clicked', () => this._activate(notification));
         const timeLabel = new St.Label({
             text: formatRelativeTime(notification.datetime),
             style_class: CSS.cardTime,
             y_align: Clutter.ActorAlign.CENTER,
         });
-        header.add_child(timeLabel);
+        this._times.push({timeLabel, notification});
 
         const title = new St.Label({
             style_class: CSS.cardTitle,
@@ -290,7 +356,8 @@ export class NotificationBoard {
             truncate(notification.title || '', 120)));
         title.clutter_text.single_line_mode = true;
         title.clutter_text.ellipsize = Pango.EllipsizeMode.END;
-        root.add_child(title);
+        header.add_child(title);
+        header.add_child(timeLabel);
 
         const bodyText = truncate(notification.body || '', 220);
         if (bodyText) {
@@ -307,7 +374,7 @@ export class NotificationBoard {
 
         // Actions are only shown for a single notification; stacked groups
         // stay compact and open their newest item when clicked.
-        const actions = count === 1 && Array.isArray(notification.actions)
+        const actions = showActions && Array.isArray(notification.actions)
             ? notification.actions.slice(0, 2)
             : [];
         if (actions.length > 0) {
@@ -335,23 +402,10 @@ export class NotificationBoard {
                 });
                 actionRow.add_child(button);
             }
-            root.add_child(actionRow);
+            row.add_child(actionRow);
         }
 
-        card.connect('clicked', () => {
-            if (!this._enabled)
-                return;
-            this._app.closeAndActivate(() => {
-                try {
-                    notification.activate();
-                } catch (e) {
-                    logError(e, 'Rin Shade: notification.activate failed');
-                }
-            });
-        });
-
-        this._cards.push({actor: card, notification, source});
-        return card;
+        return row;
     }
 }
 

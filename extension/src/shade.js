@@ -1,21 +1,66 @@
 // The shade actor tree and progress-driven layout.
 
 import Clutter from 'gi://Clutter';
-import Gdk from 'gi://Gdk';
+import Cogl from 'gi://Cogl';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
 
+import {ensureActorVisibleInScrollView} from 'resource:///org/gnome/shell/misc/animationUtils.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {CSS} from './config.js';
+import {Peek} from './peek.js';
+import {CONFIG, CSS} from './config.js';
 import {Wallpaper} from './wallpaper.js';
+import {curtainHeight, edgeRadius, shadeLayout, reveal} from './motion.js';
 import {makeBox} from './layout.js';
 
-const CLOCK_WIDTH = 900;
-const CLOCK_HEIGHT = 300;
-const LEFT_X = 100;
-const LEFT_WIDTH = 620;
-const RIGHT_WIDTH = 480;
+// Only the wallpaper and tint are composited. The cards and text stay
+// native. A single distance field shapes the glass, rim and drop shadow.
+function roundedEdge() {
+    if (!Clutter.ShaderEffect.new_with_snippet)
+        return null;
+    const snippet = Cogl.Snippet.new(Cogl.SnippetHook.FRAGMENT,
+        'uniform vec4 rinBounds;', `
+        vec2 pos = cogl_tex_coord0_in.st * rinBounds.xy;
+        float radius = rinBounds.w;
+        float y = pos.y - rinBounds.z;
+        if (y > -radius - 2.0) {
+            float x = min(pos.x, rinBounds.x - pos.x);
+            vec2 q = vec2(radius - x, y + radius);
+            float d = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
+            float coverage = 1.0 - smoothstep(-0.6, 0.6, d);
+            float rim = smoothstep(-1.6, -0.5, d) * 0.38;
+            float shadow = 0.36 * (1.0 - smoothstep(0.0, 28.0, max(0.0, d)));
+            vec4 glass = mix(cogl_color_out, vec4(1.0), rim);
+            cogl_color_out = mix(vec4(0.012, 0.024, 0.078, 1.0) * shadow, glass, coverage);
+        }`);
+    const effect = Clutter.ShaderEffect.new_with_snippet(snippet);
+    effect.enabled = false;
+    return effect;
+}
+
+function column() {
+    const scroll = new St.ScrollView({
+        overlay_scrollbars: true,
+        hscrollbar_policy: St.PolicyType.NEVER,
+        vscrollbar_policy: St.PolicyType.AUTOMATIC,
+    });
+    scroll.set_child(new St.BoxLayout({
+        orientation: Clutter.Orientation.VERTICAL,
+        style_class: 'rin-column',
+    }));
+    return scroll;
+}
+
+function place(actor, rect) {
+    actor.set_position(rect.x, rect.y);
+    actor.set_size(rect.width, rect.height);
+}
+
+function enter(actor, amount, lift) {
+    actor.opacity = Math.round(amount * 255);
+    actor.translation_y = Math.round((amount - 1) * lift);
+}
 
 export class Shade {
     constructor(app) {
@@ -30,28 +75,36 @@ export class Shade {
             reactive: true,
             can_focus: true,
             visible: false,
-            clip_to_allocation: false,
+            clip_to_allocation: true,
         });
 
-        this._dim = new St.Widget({
+        this._dim = new St.Button({
             style_class: CSS.dim,
-            reactive: false,
+            can_focus: false,
             x_expand: true,
             y_expand: true,
+        });
+        this._dim.connect('clicked', () => {
+            if (app.state === 'peek')
+                app.dragEnd(0);
         });
         this.actor.add_child(this._dim);
 
         this._curtain = new St.Widget({
-            style_class: CSS.curtain,
-            reactive: false,
+            reactive: true,
             clip_to_allocation: false,
         });
         this.actor.add_child(this._curtain);
 
+        this._backdrop = new St.Widget({style_class: CSS.curtain, clip_to_allocation: true});
+        this.actor.insert_child_below(this._backdrop, this._curtain);
+        this._round = roundedEdge();
+        if (this._round)
+            this._backdrop.add_effect(this._round);
         this._wallpaperActor = new St.Widget({style_class: CSS.wallpaper});
         this._tint = new St.Widget({style_class: CSS.tint});
-        this._curtain.add_child(this._wallpaperActor);
-        this._curtain.add_child(this._tint);
+        this._backdrop.add_child(this._wallpaperActor);
+        this._backdrop.add_child(this._tint);
 
         // Content is absolutely positioned so sections can be revealed by the
         // curtain clip without a layout pass during the drag.
@@ -62,12 +115,13 @@ export class Shade {
         });
         this._curtain.add_child(this._content);
 
-        this._batteryActor = null;
-        this._controlsActor = null;
-        this._mediaActor = null;
-        this._downloadsActor = null;
-        this._notificationsActor = null;
-        this._componentVisibleIds = [];
+        this._left = column();
+        this._right = column();
+        this._content.add_child(this._left);
+        this._content.add_child(this._right);
+        this._settings = St.Settings.get();
+        this._theme = St.ThemeContext.get_for_stage(global.stage);
+        this._scaleId = this._theme.connect('notify::scale-factor', () => this._layout());
 
         this._timeLabel = new St.Label({
             text: '00:00',
@@ -88,8 +142,27 @@ export class Shade {
             spacing: 2,
         });
         this._clockBox.add_child(this._timeLabel);
-        this._clockBox.add_child(this._dateLabel);
+        const calendar = makeBox({spacing: 16, x_align: Clutter.ActorAlign.CENTER});
+        const rule = () => new St.Widget({
+            style_class: 'rin-clock-rule', y_align: Clutter.ActorAlign.CENTER,
+        });
+        calendar.add_child(rule());
+        calendar.add_child(this._dateLabel);
+        calendar.add_child(rule());
+        this._clockBox.add_child(calendar);
+        this._clockBox.set_pivot_point(0.5, 0.5);
+        this._wallpaperActor.set_pivot_point(0.5, 0.5);
         this._content.add_child(this._clockBox);
+        this.peek = new Peek(app);
+        this._curtain.add_child(this.peek.actor);
+        this._focusMode = false;
+        this._clockBox.reactive = true;
+        this._clockBox.connect('button-press-event', (_actor, event) => {
+            if (event.get_button() !== 1)
+                return Clutter.EVENT_PROPAGATE;
+            this._toggleFocus();
+            return Clutter.EVENT_STOP;
+        });
 
         this._edgeShadow = new St.Widget({
             style_class: CSS.edgeShadow,
@@ -102,18 +175,7 @@ export class Shade {
         this.actor.add_child(this._edgeShadow);
         this.actor.add_child(this._edgeRim);
 
-        this._edgeRadius = 0;
-        this._lastStripPaint = 0;
-        this._edgeStripBroken = false;
-        this._edgeStrip = new St.DrawingArea({visible: false});
-        this._edgeStrip.connect('repaint', () => this._paintEdgeStrip());
-        this.actor.add_child(this._edgeStrip);
-
-        this._wallpaper = new Wallpaper(this._wallpaperActor, () => {
-            try {
-                this._edgeStrip?.queue_repaint();
-            } catch (_e) {}
-        });
+        this._wallpaper = new Wallpaper(this._wallpaperActor, () => app.refreshGlass());
 
         this._keyId = this.actor.connect('key-press-event',
             this._onKeyPress.bind(this));
@@ -125,50 +187,21 @@ export class Shade {
             });
 
         this._layout();
-        this._updateClock();
-        this._clockId = GLib.timeout_add_seconds(
-            GLib.PRIORITY_DEFAULT, 30, () => {
-                if (this._destroyed)
-                    return GLib.SOURCE_REMOVE;
-                this._updateClock();
-                return GLib.SOURCE_CONTINUE;
-            });
     }
 
-    setComponents({
-        battery = null,
-        controls = null,
-        media = null,
-        downloads = null,
-        notifications = null,
-    }) {
-        this._batteryActor = battery;
-        this._controlsActor = controls;
-        this._mediaActor = media;
-        this._downloadsActor = downloads;
-        this._notificationsActor = notifications;
+    setComponents({controls, media, downloads, notifications}) {
+        this._left.child.add_child(notifications);
+        for (const actor of [controls, media, downloads])
+            this._right.child.add_child(actor);
+    }
 
-        for (const actor of [battery, controls, media, downloads,
-            notifications]) {
-            if (actor && actor.get_parent() !== this._content)
-                this._content.add_child(actor);
-        }
+    scrollToLatest() {
+        this._left.vadjustment.value = 0;
+        this._focusMode = false;
+    }
 
-        for (const id of this._componentVisibleIds) {
-            try {
-                id[0].disconnect(id[1]);
-            } catch (_e) {}
-        }
-        this._componentVisibleIds = [];
-        for (const actor of [controls, media, downloads]) {
-            if (!actor)
-                continue;
-            const id = actor.connect('notify::visible',
-                () => this._layoutSections());
-            this._componentVisibleIds.push([actor, id]);
-        }
-
-        this._layout();
+    get motionEnabled() {
+        return this._settings.enable_animations && !this._settings.reduced_motion;
     }
 
     addToChrome() {
@@ -185,12 +218,21 @@ export class Shade {
     }
 
     show() {
+        this._updateClock();
+        this._left.vadjustment.value = 0;
+        this._right.vadjustment.value = 0;
         this.actor.show();
         this.raise();
     }
 
     hide() {
+        if (this._clockId) {
+            GLib.source_remove(this._clockId);
+            this._clockId = 0;
+        }
         this.actor.hide();
+        this._focusMode = false;
+        this.beginDrag();
     }
 
     get monitor() {
@@ -201,145 +243,121 @@ export class Shade {
         return this._progress;
     }
 
+    beginDrag() {
+        this._snapStart = null;
+        if (this.actor.visible)
+            this.actor.grab_key_focus();
+        for (const view of [this._left, this._right])
+            view.remove_transition('opacity');
+    }
+
+    beginSnap(target) {
+        // Suppress a flash of the compact row on a direct open/close.
+        this.actor.grab_key_focus();
+        this._snapStart = this._progress;
+        this._snapTarget = target;
+        this._snapPeek = this.peek.actor.visible ? this.peek.actor.opacity / 255 : 0;
+    }
+
+    _toggleFocus() {
+        if (this._app.state !== 'open' || this._progress !== 1)
+            return;
+        this._focusMode = !this._focusMode;
+        this.actor.grab_key_focus();
+        for (const view of [this._left, this._right]) {
+            view.remove_all_transitions();
+            view.show();
+            view.ease({
+                opacity: this._focusMode ? 0 : 255,
+                duration: this.motionEnabled ? 180 : 0,
+                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                onComplete: () => { view.visible = !this._focusMode; },
+            });
+        }
+    }
+
     setProgress(progress) {
         if (this._destroyed)
             return;
         this._progress = clamp(progress, 0, 1);
 
-        if (this._progress <= 0.001) {
-            this._dim.opacity = 0;
-            this._curtain.remove_clip();
-            this._edgeShadow.hide();
-            this._edgeRim.hide();
-            this.actor.hide();
+        if (!this._monitor || !this._geometry)
             return;
-        }
-
-        if (!this.actor.visible) {
-            this.actor.show();
-            this.raise();
-        }
+        const p = this._progress;
         const {width, height} = this._monitor;
-        const edgeY = Math.max(1, Math.round(height * this._progress));
-
-        this._dim.opacity = Math.round(0.35 * this._progress * 255);
-        this._curtain.show();
-
-        const stripHeight = 48;
-        const pixbuf = this._wallpaper?.getBlurredPixbuf?.();
-        const canRound = pixbuf && !this._edgeStripBroken &&
-            edgeY > stripHeight + 6 && this._progress < 0.995;
-
-        if (canRound) {
-            const radius = Math.min(44,
-                Math.max(0, (height - edgeY) * 0.6));
-            this._edgeRadius = radius;
-            this._curtain.set_clip(0, 0, width,
-                Math.max(1, edgeY - stripHeight));
-            this._edgeStrip.set_position(0, edgeY - stripHeight);
-            this._edgeStrip.show();
-            const now = GLib.get_monotonic_time() / 1000;
-            if (now - this._lastStripPaint > 33) {
-                this._lastStripPaint = now;
-                this._edgeStrip.queue_repaint();
-            }
-            this._edgeRim.hide();
-        } else {
-            this._edgeRadius = 0;
-            this._curtain.set_clip(0, 0, width, edgeY);
-            this._edgeStrip.hide();
-            if (this._progress >= 0.995) {
-                this._edgeRim.hide();
-                this._edgeShadow.hide();
-            } else {
-                this._edgeRim.show();
-                this._edgeRim.set_position(0, Math.max(0, edgeY - 1));
+        const edgeY = curtainHeight(p, height, this._rowHeight);
+        const exposed = edgeY / height;
+        this._dim.opacity = Math.round(255 * p);
+        this._curtain.set_clip(0, 0, width, edgeY);
+        const edgeVisible = edgeY > 0 && edgeY < height;
+        if (this._round) {
+            this._round.enabled = edgeVisible;
+            if (edgeVisible) {
+                const radius = edgeRadius(exposed, height, this._theme.scale_factor);
+                this._round.set_uniform_float('rinBounds', 4, [width, height, edgeY, radius]);
             }
         }
-
-        if (this._progress > 0.005) {
-            this._edgeShadow.show();
-            this._edgeShadow.set_position(0, edgeY);
-        } else {
-            this._edgeShadow.hide();
+        this._backdrop.set_clip(0, 0, width, edgeY + (this._round && edgeVisible ? 28 : 0));
+        this._edgeShadow.visible = this._edgeRim.visible = edgeVisible && !this._round;
+        if (this._edgeRim.visible) {
+            this._edgeShadow.translation_y = edgeY;
+            this._edgeRim.translation_y = edgeY - 1;
         }
 
-        // Keep per-frame work minimal during the pull: the curtain clip
-        // already reveals sections in order.  Only the clock fades in.
-        const clockReveal = smoothstep(0.04, 0.5, this._progress);
-        this._clockBox.opacity = Math.round(255 * clockReveal);
-    }
-
-    _paintEdgeStrip() {
-        if (this._destroyed || !this._edgeStrip || this._edgeStripBroken)
-            return;
-        const area = this._edgeStrip;
-        const width = area.width;
-        const height = area.height;
-        const radius = Math.min(this._edgeRadius, height, width / 2);
-        if (width <= 0 || height <= 0 || radius <= 0)
-            return;
-
-        try {
-            const cr = area.get_context();
-            cr.save();
-
-            // Rounded-bottom sheet path: the strip replaces the last 48px of
-            // the curtain, so only the two bottom corners need rounding.
-            cr.newSubPath();
-            cr.moveTo(0, 0);
-            cr.lineTo(width, 0);
-            cr.lineTo(width, height - radius);
-            cr.arc(width - radius, height - radius, radius, 0, Math.PI / 2);
-            cr.lineTo(radius, height);
-            cr.arc(radius, height - radius, radius, Math.PI / 2, Math.PI);
-            cr.lineTo(0, 0);
-            cr.closePath();
-            cr.clip();
-
-            const pixbuf = this._wallpaper?.getBlurredPixbuf?.();
-            const stripTop = Math.max(0, area.y);
-            if (pixbuf) {
-                const pw = pixbuf.get_width();
-                const ph = pixbuf.get_height();
-                const screenHeight = this._monitor.height;
-                cr.save();
-                cr.scale(width / pw, screenHeight / ph);
-                cr.translate(0, -stripTop * ph / screenHeight);
-                Gdk.cairo_set_source_pixbuf(cr, pixbuf, 0, 0);
-                cr.paint();
-                cr.restore();
-            } else {
-                cr.setSourceRGBA(0.055, 0.07, 0.10, 1);
-                cr.paint();
-            }
-
-            // Match the vertical tint gradient at this strip's screen position.
-            const screenHeight = this._monitor.height;
-            const tintAlpha = Math.max(0, Math.min(1,
-                0.46 - 0.24 * ((stripTop + height / 2) / screenHeight)));
-            cr.setSourceRGBA(0, 0, 0, tintAlpha);
-            cr.paint();
-
-            // A short rim along the rounded bottom edge.
-            cr.setSourceRGBA(1, 1, 1, 0.26);
-            cr.rectangle(0, height - 1, width, 1);
-            cr.fill();
-
-            cr.restore();
-        } catch (e) {
-            this._edgeStripBroken = true;
-            try {
-                this._edgeStrip.hide();
-            } catch (_e) {}
-            logError(e, 'Rin Shade: rounded edge paint failed');
+        // All layers derive from the same position, so a reversal retraces
+        // the exact same frames without queuing independent animations.
+        const {left, right, clock} = this._geometry;
+        const motion = this.motionEnabled;
+        const compact = p > 0 && p <= CONFIG.PEEK;
+        let peek = motion ? reveal(p, 0.035, 0.19) * (1 - reveal(p, 0.30, 0.17))
+            : Number(compact);
+        if (this._snapStart != null && this._snapTarget !== CONFIG.PEEK) {
+            const distance = Math.abs(this._snapTarget - this._snapStart);
+            const fraction = Math.abs(p - this._snapStart) / Math.max(0.001, distance);
+            peek = Math.min(peek, this._snapPeek * (1 - reveal(fraction, 0, 0.45)));
         }
+        const full = motion ? reveal(p, 0.36, 0.22) : Number(!compact && p > 0);
+        this.peek.actor.visible = peek > 0;
+        enter(this.peek.actor, peek, 12);
+        // Keep both columns allocated during a snap. An empty clip also
+        // excludes the invisible full-size buttons from pointer picking.
+        if (full > 0)
+            this._content.remove_clip();
+        else
+            this._content.set_clip(0, 0, 0, 0);
+        const show = y => motion ? full * reveal(exposed, y / height, 0.23) : full;
+        enter(this._left, show(left.y), 32);
+        enter(this._right, show(right.y + 0.025 * height), 40);
+        this._left.visible = this._right.visible = !this._focusMode;
+        const amount = motion ? full * reveal(exposed, clock.y / height, 0.31) : full;
+        enter(this._clockBox, amount, 24);
+        const zoom = 0.95 + amount * 0.05;
+        this._clockBox.set_scale(zoom, zoom);
+        const depth = motion ? 1 + 0.035 * (1 - p) ** 2 : 1;
+        this._wallpaperActor.set_scale(depth, depth);
     }
 
     _onKeyPress(_actor, event) {
         const symbol = event.get_key_symbol();
-        if (symbol === Clutter.KEY_Escape)
+        if (symbol === Clutter.KEY_Escape) {
             this._app.forceClose('escape');
+        } else if (symbol === Clutter.KEY_space) {
+            this._toggleFocus();
+        } else if (symbol === Clutter.KEY_Tab || symbol === Clutter.KEY_ISO_Left_Tab) {
+            if (this._app.state !== 'open' && this._app.state !== 'peek')
+                return Clutter.EVENT_STOP;
+            const back = symbol === Clutter.KEY_ISO_Left_Tab ||
+                (event.get_state() & Clutter.ModifierType.SHIFT_MASK);
+            const focus = global.stage.get_key_focus();
+            const scope = this._app.state === 'peek' ? this.peek.actor : this._content;
+            scope.navigate_focus(focus && scope.contains(focus) ? focus : null,
+                back ? St.DirectionType.TAB_BACKWARD : St.DirectionType.TAB_FORWARD, true);
+            const next = global.stage.get_key_focus();
+            for (const view of [this._left, this._right]) {
+                if (next && view.contains(next))
+                    ensureActorVisibleInScrollView(view, next);
+            }
+        }
         // Swallow every key while the shade is modal.
         return Clutter.EVENT_STOP;
     }
@@ -356,95 +374,51 @@ export class Shade {
 
         this._curtain.set_position(0, 0);
         this._curtain.set_size(width, height);
+        this._backdrop.set_size(width, height);
 
-        this._wallpaperActor.set_position(0, 0);
-        this._wallpaperActor.set_size(width, height);
+        this._wallpaper.fit(this._monitor);
         this._tint.set_position(0, 0);
         this._tint.set_size(width, height);
 
         this._content.set_position(0, 0);
         this._content.set_size(width, height);
 
-        this._layoutSections();
-
+        this._edgeShadow.set_size(width, 28);
+        this._edgeRim.set_size(width, 1);
+        const scale = this._theme.scale_factor;
+        this._rowHeight = this.peek.layout(width, height, scale);
+        this._geometry = shadeLayout(width, height, scale);
+        const {left, right, clock} = this._geometry;
+        place(this._left, left);
+        place(this._right, right);
+        place(this._clockBox, clock);
+        const font = clock.font / scale;
+        this._timeLabel.set_style(`font-size: ${Math.round(font)}px;`);
+        this._dateLabel.set_style(`font-size: ${Math.max(16, Math.round(font * 0.122))}px;`);
         this.setProgress(this._progress);
-    }
-
-    _layoutSections() {
-        if (this._destroyed || !this._monitor)
-            return;
-        const {width, height} = this._monitor;
-        // Try shifting the whole content block up by 3/48 of the screen.
-        const lift = Math.round(height * 3 / 48);
-
-        // Clock: screen centre, lifted with the rest of the UI.
-        this._clockBox.set_position(
-            Math.round((width - CLOCK_WIDTH) / 2),
-            Math.round(height / 2 - 140) - lift);
-        this._clockBox.set_size(CLOCK_WIDTH, CLOCK_HEIGHT);
-
-        // Battery card: top-right, aligned with the right column edge.
-        if (this._batteryActor) {
-            this._batteryActor.set_position(width - 100 - 240, 64);
-            this._batteryActor.set_size(240, 64);
-        }
-
-        // Notifications: left column.
-        if (this._notificationsActor) {
-            this._notificationsActor.set_position(LEFT_X, 280 - lift);
-            this._notificationsActor.set_size(
-                Math.min(LEFT_WIDTH, width - 2 * LEFT_X),
-                Math.max(120, height - 340));
-        }
-
-        // Controls, media and downloads: right column.
-        const rightX = width - 100 - RIGHT_WIDTH;
-        let rightY = 280 - lift;
-
-        if (this._controlsActor) {
-            const visible = this._controlsActor.visible;
-            this._controlsActor.set_position(rightX, rightY);
-            this._controlsActor.set_size(RIGHT_WIDTH, 230);
-            if (visible)
-                rightY += 242;
-        }
-        if (this._mediaActor) {
-            const visible = this._mediaActor.visible;
-            this._mediaActor.set_position(rightX, rightY);
-            this._mediaActor.set_size(RIGHT_WIDTH, 100);
-            if (visible)
-                rightY += 112;
-        }
-        if (this._downloadsActor) {
-            const visible = this._downloadsActor.visible;
-            let downloadHeight = 140;
-            try {
-                const preferred = this._downloadsActor.get_preferred_height(
-                    RIGHT_WIDTH);
-                const natural = Array.isArray(preferred)
-                    ? preferred[1] : preferred;
-                if (Number.isFinite(natural) && natural > 0)
-                    downloadHeight = clamp(Math.ceil(natural), 100, 240);
-            } catch (_e) {}
-            this._downloadsActor.set_position(rightX, rightY);
-            this._downloadsActor.set_size(RIGHT_WIDTH, downloadHeight);
-            if (visible)
-                rightY += downloadHeight + 12;
-        }
     }
 
     _updateClock() {
         if (this._destroyed)
             return;
+        if (this._clockId)
+            GLib.source_remove(this._clockId);
+        this._clockId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
+            60000 - Date.now() % 60000, () => {
+                this._clockId = 0;
+                this._updateClock();
+                return GLib.SOURCE_REMOVE;
+            });
         const now = new Date();
         this._timeLabel.text = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+        this.peek.time = this._timeLabel.text;
         try {
             const fmt = new Intl.DateTimeFormat('zh-CN', {
                 month: 'long',
                 day: 'numeric',
                 weekday: 'long',
             });
-            this._dateLabel.text = fmt.format(now);
+            this._dateLabel.text = fmt.format(now).replace('星期', '   星期');
         } catch (_e) {
             this._dateLabel.text = `${now.getMonth() + 1}月${now.getDate()}日`;
         }
@@ -470,12 +444,7 @@ export class Shade {
             } catch (_e) {}
             this._keyId = 0;
         }
-        for (const id of this._componentVisibleIds) {
-            try {
-                id[0].disconnect(id[1]);
-            } catch (_e) {}
-        }
-        this._componentVisibleIds = [];
+        this._theme.disconnect(this._scaleId);
         try {
             this._wallpaper?.destroy();
         } catch (_e) {}
@@ -492,9 +461,4 @@ export class Shade {
 
 function clamp(value, min, max) {
     return Math.min(max, Math.max(min, value));
-}
-
-function smoothstep(edge0, edge1, x) {
-    const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
-    return t * t * (3 - 2 * t);
 }

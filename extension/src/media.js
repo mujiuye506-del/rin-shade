@@ -1,12 +1,13 @@
 // MPRIS media card for the lock-screen shade.
 //
 // The card is a horizontal strip: album art, track text with a thin
-// progress bar, and a controls column. It owns its MPRIS source and its
+// progress bar, and a controls row. It owns its MPRIS source and its
 // refresh timer, and it never lets a vanishing player break the shell.
 
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
 import GdkPixbuf from 'gi://GdkPixbuf';
+import GObject from 'gi://GObject';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
@@ -14,7 +15,7 @@ import St from 'gi://St';
 import {MprisSource} from 'resource:///org/gnome/shell/ui/mpris.js';
 
 import {CONFIG, CSS} from './config.js';
-import {makeBox} from './layout.js';
+import {makeBox, glassStyle} from './layout.js';
 
 const ART_SIZE = 72;
 const ART_ICON_SIZE = 30;
@@ -56,6 +57,14 @@ export class MediaCard {
 
         try {
             this._actor = this._buildActor();
+            // Shell shutdown can destroy the stage before extension disable().
+            // Stop MPRIS callbacks before they can touch disposed children.
+            this._actor.connect('destroy', () => {
+                this._ready = false;
+                this._actor = null;
+                if (this._enabled)
+                    this.disable();
+            });
             this._ready = true;
         } catch (e) {
             logError(e, 'Rin Shade: failed to build the media card');
@@ -67,15 +76,22 @@ export class MediaCard {
         return this._actor;
     }
 
+    bindSummary(button) {
+        if (!this._ready)
+            return;
+        const sync = GObject.BindingFlags.SYNC_CREATE;
+        this._actor.bind_property('visible', button, 'visible', sync);
+        this._playIcon.bind_property('icon-name', button.child, 'icon-name', sync);
+        for (const prop of ['reactive', 'opacity', 'accessible-name'])
+            this._playButton.bind_property(prop, button, prop, sync);
+        button.connect('clicked', () => this._activatePlayPause());
+    }
+
     setGlassOpacity(value) {
         this._glassOpacity = Math.min(1, Math.max(0, Number(value)));
         if (!this._actor)
             return;
-        const v = this._glassOpacity;
-        this._actor.set_style(
-            'background-gradient-direction: vertical; ' +
-            `background-gradient-start: rgba(255,255,255,${(0.07 * v).toFixed(3)}); ` +
-            `background-gradient-end: rgba(255,255,255,${(0.025 * v).toFixed(3)});`);
+        this._actor.set_style(glassStyle(this._glassOpacity, this._tint));
     }
 
     enable() {
@@ -237,7 +253,7 @@ export class MediaCard {
 
         this._controls = makeBox({
             style_class: CSS.mediaButtons,
-            orientation: Clutter.Orientation.VERTICAL,
+            orientation: Clutter.Orientation.HORIZONTAL,
             spacing: 2,
             x_align: Clutter.ActorAlign.END,
             y_align: Clutter.ActorAlign.CENTER,
@@ -255,6 +271,7 @@ export class MediaCard {
 
         this._prevButton = previous.button;
         this._playButton = play.button;
+        this._playButton.add_style_class_name('rin-media-play');
         this._playIcon = play.icon;
         this._nextButton = next.button;
 
@@ -877,7 +894,7 @@ export class MediaCard {
             content.set_bytes(
                 coglContext,
                 pixbuf.read_pixel_bytes(),
-                Cogl.PixelFormat.RGBA_8888,
+                pixbuf.get_has_alpha() ? Cogl.PixelFormat.RGBA_8888 : Cogl.PixelFormat.RGB_888,
                 width,
                 height,
                 pixbuf.get_rowstride());
@@ -886,6 +903,8 @@ export class MediaCard {
             this._artFrame.set_content_gravity(
                 Clutter.ContentGravity.RESIZE_FILL);
             this._artIcon.hide();
+            this._tint = coverTint(pixbuf);
+            this.setGlassOpacity(this._glassOpacity);
         } catch (e) {
             this._log(`media: album art decode failed: ${e.message ?? e}`);
             this._clearArt();
@@ -897,6 +916,10 @@ export class MediaCard {
             return;
         try {
             this._artFrame.set_content(null);
+            if (this._tint) {
+                this._tint = null;
+                this.setGlassOpacity(this._glassOpacity);
+            }
         } catch (_e) {}
         try {
             this._artIcon.show();
@@ -982,4 +1005,33 @@ function readValue(dictionary, key) {
         // Not a dictionary, or the key is missing.
     }
     return undefined;
+}
+
+// Pick the most prominent saturated hue from the existing local thumbnail.
+function coverTint(pixbuf) {
+    const bins = new Map();
+    const pixels = pixbuf.get_pixels();
+    const channels = pixbuf.get_n_channels();
+    const stride = pixbuf.get_rowstride();
+    for (let y = 0; y < pixbuf.get_height(); y += 2) {
+        for (let x = 0; x < pixbuf.get_width(); x += 2) {
+            const i = y * stride + x * channels;
+            if (channels === 4 && pixels[i + 3] < 128)
+                continue;
+            const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+            const saturation = Math.max(r, g, b) - Math.min(r, g, b);
+            if (saturation < 26)
+                continue;
+            const key = (r >> 6) * 16 + (g >> 6) * 4 + (b >> 6);
+            const bin = bins.get(key) ?? {score: 0, count: 0, rgb: [0, 0, 0]};
+            bin.score += saturation;
+            bin.count++;
+            bin.rgb[0] += r;
+            bin.rgb[1] += g;
+            bin.rgb[2] += b;
+            bins.set(key, bin);
+        }
+    }
+    const best = [...bins.values()].sort((a, b) => b.score - a.score)[0];
+    return best ? best.rgb.map(c => c / best.count) : null;
 }

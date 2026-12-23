@@ -142,6 +142,14 @@ export class Shade {
             spacing: 2,
         });
         this._clockBox.add_child(this._timeLabel);
+        this._timer = makeBox({visible: false, x_align: Clutter.ActorAlign.CENTER,
+            style_class: 'rin-focus-clock'});
+        this._digits = [0, 1, 2].map(() => {
+            const label = new St.Label({y_align: Clutter.ActorAlign.CENTER});
+            this._timer.add_child(label);
+            return label;
+        });
+        this._clockBox.add_child(this._timer);
         const calendar = makeBox({spacing: 16, x_align: Clutter.ActorAlign.CENTER});
         const rule = () => new St.Widget({
             style_class: 'rin-clock-rule', y_align: Clutter.ActorAlign.CENTER,
@@ -189,9 +197,21 @@ export class Shade {
         this._layout();
     }
 
-    setComponents({controls, media, downloads, notifications}) {
+    setTimer(text) {
+        if (text) {
+            text.split(':').forEach((value, i) => {
+                this._digits[i].text = (i ? ':' : '') + value;
+            });
+        }
+        if (this._timer.visible !== !!text) {
+            this._timer.visible = !!text;
+            this._layout();
+        }
+    }
+
+    setComponents({controls, settings, media, downloads, notifications}) {
         this._left.child.add_child(notifications);
-        for (const actor of [controls, media, downloads])
+        for (const actor of [settings, controls, media, downloads])
             this._right.child.add_child(actor);
     }
 
@@ -387,12 +407,16 @@ export class Shade {
         this._edgeRim.set_size(width, 1);
         const scale = this._theme.scale_factor;
         this._rowHeight = this.peek.layout(width, height, scale);
-        this._geometry = shadeLayout(width, height, scale);
+        this._geometry = shadeLayout(width, height, scale, this._timer.visible);
         const {left, right, clock} = this._geometry;
         place(this._left, left);
         place(this._right, right);
         place(this._clockBox, clock);
         const font = clock.font / scale;
+        this._digits.forEach((label, i) => {
+            const size = Math.round(Math.max(44, font * 0.39) * [1, 0.76, 0.54][i]);
+            label.set_style(`font-size: ${size}px;`);
+        });
         this._timeLabel.set_style(`font-size: ${Math.round(font)}px;`);
         this._dateLabel.set_style(`font-size: ${Math.max(16, Math.round(font * 0.122))}px;`);
         this.setProgress(this._progress);

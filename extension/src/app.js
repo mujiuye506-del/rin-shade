@@ -17,6 +17,8 @@ import {DebugDBus} from './debug.js';
 import {NotificationBoard} from './notifications.js';
 import {MediaCard} from './media.js';
 import {ControlsPanel} from './controls.js';
+import {Focus} from './focus.js';
+import {SettingsCard} from './settings.js';
 import {BatteryCard} from './battery.js';
 import {DownloadsCard} from './downloads.js';
 
@@ -71,6 +73,8 @@ export class RinShadeApp {
 
         this._modal = new ModalSession(this._shade.actor);
 
+        this.focus = new Focus(this);
+        this._settingsCard = new SettingsCard(this);
         this._gesture = new GestureController(this);
         this._gesture.enable();
 
@@ -87,6 +91,7 @@ export class RinShadeApp {
 
         this._shade.setComponents({
             controls: this._controls.actor,
+            settings: this._settingsCard.actor,
             media: this._media.actor,
             downloads: this._downloads.actor,
             notifications: this._notifications.actor,
@@ -214,6 +219,8 @@ export class RinShadeApp {
                 this.forceClose('modal-push-failed');
                 return false;
             }
+            this.focus?.foreground?.();
+            this._settingsCard.refresh();
         }
         return true;
     }
@@ -305,6 +312,7 @@ export class RinShadeApp {
         } catch (_e) {}
         try {
             this._modal?.pop();
+            this.focus?.foreground?.();
         } catch (_e) {}
     }
 
@@ -368,6 +376,7 @@ export class RinShadeApp {
 
     setGlassOpacity(value, persist = true) {
         this._glassOpacity = clamp(Number(value), 0, 1);
+        this._settingsCard?.setGlassOpacity(this._glassOpacity);
         this._controls?.setGlassOpacity?.(this._glassOpacity);
         this._media?.setGlassOpacity?.(this._glassOpacity);
         this._battery?.setGlassOpacity?.(this._glassOpacity);
@@ -452,6 +461,8 @@ export class RinShadeApp {
             monitor,
             bannerBlocked,
             glassOpacity: this._glassOpacity,
+            focus: this.focus?.session ? (this.focus.session.duration ? 'countdown' : 'elapsed') : null,
+            fastTapReady: this._gesture?.fastTapReady ?? false,
             lastGesture: this._lastGesture,
         });
     }
@@ -504,6 +515,12 @@ export class RinShadeApp {
         }
 
         this._signals.disconnectAll();
+        try {
+            this.focus?.destroy();
+        } catch (e) {
+            logError(e, 'Rin Shade: focus teardown failed');
+        }
+        this._settingsCard?.destroy();
 
         if (this._saveGlassId) {
             GLib.source_remove(this._saveGlassId);

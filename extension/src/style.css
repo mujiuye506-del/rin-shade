@@ -169,3 +169,64 @@
 .rin-summary:focus, .rin-message-button:focus, .rin-notice-head:focus {
     box-shadow: inset 0 0 0 2px #ffffff;
 }
+
+/* Settings and focus */
+.rin-settings { padding: 14px 16px; }
+.rin-settings-title, .rin-log-title { font-size: 16px; font-weight: 700; }
+.rin-setting {
+    padding: 9px 8px;
+    font-size: 14px;
+    font-weight: 600;
+    border-radius: 13px;
+    color: #f5f8ff;
+    background-color: rgba(232, 243, 255, 0.12);
+}
+.rin-setting:hover { background-color: rgba(232, 243, 255, 0.22); }
+.rin-setting:checked { background-color: #c4eaff; color: #122e48; }
+.rin-setting:focus { box-shadow: inset 0 0 0 2px #ffffff; }
+.rin-vpn-note { font-size: 13px; color: #dce7fa; }
+.rin-focus-clock {
+    font-family: monospace;
+    font-weight: 700;
+    color: #d8f1ff;
+    text-shadow: 0 2px 12px rgba(5, 16, 44, 0.4);
+}
+.rin-island {
+    background-color: #10141e;
+    border-radius: 999px;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+}
+.rin-island-time {
+    color: #bfeaff;
+    font-family: monospace;
+    font-weight: 700;
+    font-size: 19px;
+}
+.rin-island-paused { color: #ffda91; }
+.rin-island-action {
+    border-radius: 999px;
+    font-size: 14px;
+    font-weight: 700;
+}
+.rin-island-pause { background-color: #233c52; color: #bfeaff; }
+.rin-island-pause:hover, .rin-island-pause:focus { background-color: #305777; }
+.rin-island-stop { background-color: #49252f; color: #ffb4bd; }
+.rin-island-stop:hover, .rin-island-stop:focus { background-color: #713542; }
+.rin-focus-dialog .modal-dialog-content-box { spacing: 16px; }
+.rin-focus-title { font-weight: 700; font-size: 21px; }
+.rin-focus-total { font-family: monospace; font-weight: 700; font-size: 36px; }
+.rin-focus-field {
+    width: 40px;
+    padding: 10px;
+    font-size: 31px;
+    font-family: monospace;
+    font-weight: 700;
+    border-radius: 14px;
+    background-color: rgba(128, 146, 175, 0.18);
+}
+.rin-focus-field:selected { box-shadow: inset 0 0 0 2px #77b9fa; }
+.rin-focus-colon { font-size: 28px; padding-top: 11px; }
+.rin-focus-caption { font-size: 14px; }
+.rin-focus-log { max-height: 280px; padding: 0 10px; }
+.rin-log-title { padding-top: 8px; }
+.rin-log-value { font-family: monospace; font-size: 14px; }

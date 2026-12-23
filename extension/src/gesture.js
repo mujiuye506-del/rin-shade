@@ -14,6 +14,7 @@ import GLib from 'gi://GLib';
 
 import {releaseTarget} from './motion.js';
 import {CONFIG} from './config.js';
+import {TapReader} from './tap.js';
 
 const VELOCITY_WINDOW_MS = 150;
 
@@ -28,10 +29,14 @@ export class GestureController {
         this._gesture = null;
         this._lastEventKey = '';
         this._lastEventAt = 0;
+        this._hold = null;
+        this._tapId = 0;
+        this._secondTap = false;
     }
 
     enable() {
         this._active = true;
+        this._reader = new TapReader(this._app._implDir, phase => this._onRawTap(phase));
 
         this._orig = Clutter.Event.prototype.get_touchpad_gesture_finger_count;
         const controller = this;
@@ -74,7 +79,9 @@ export class GestureController {
 
     disable() {
         this._active = false;
-        this._gesture = null;
+        this._reader?.destroy();
+        this._reader = null;
+        this.cancel();
         if (this._stageId) {
             try {
                 global.stage.disconnect(this._stageId);
@@ -115,11 +122,74 @@ export class GestureController {
 
     cancel() {
         this._gesture = null;
+        this._hold = null;
+        if (this._tapId)
+            GLib.source_remove(this._tapId);
+        this._tapId = 0;
+        this._secondTap = false;
+    }
+
+    get fastTapReady() {
+        return !!this._reader?.ready;
+    }
+
+    _onRawTap(signal) {
+        const phase = {begin: Clutter.TouchpadGesturePhase.BEGIN,
+            end: Clutter.TouchpadGesturePhase.END,
+            cancel: Clutter.TouchpadGesturePhase.CANCEL}[signal];
+        if (this._active && phase !== undefined && !this._gesture)
+            this._tapPhase(phase, GLib.get_monotonic_time() / 1000, true);
+    }
+
+    _onHold(event) {
+        if (this._reader?.owns(event))
+            return Clutter.EVENT_PROPAGATE;
+        const phase = event.get_gesture_phase();
+        if (phase === Clutter.TouchpadGesturePhase.BEGIN &&
+            this._orig.call(event) !== CONFIG.FINGER_COUNT)
+            return Clutter.EVENT_PROPAGATE;
+        return this._tapPhase(phase, event.get_time(), false);
+    }
+
+    _tapPhase(phase, time, raw) {
+        if (phase === Clutter.TouchpadGesturePhase.BEGIN) {
+            if (!(this._app.modalActive || this._app.canOwnFourFinger()))
+                return Clutter.EVENT_PROPAGATE;
+            if (this._tapId) {
+                GLib.source_remove(this._tapId);
+                this._tapId = 0;
+                this._secondTap = true;
+            }
+            this._hold = {time, raw};
+            return Clutter.EVENT_STOP;
+        }
+        if (this._hold === null || this._hold.raw !== raw)
+            return Clutter.EVENT_PROPAGATE;
+        const length = (time - this._hold.time) >>> 0;
+        this._hold = null;
+        if (phase !== Clutter.TouchpadGesturePhase.END || length > (raw ? 500 : 420)) {
+            this.cancel();
+            return Clutter.EVENT_STOP;
+        }
+        if (this._secondTap) {
+            this.cancel();
+            this._app.focus.tap(true);
+        } else {
+            this._tapId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 360, () => {
+                this._tapId = 0;
+                if (this._active && this._hold === null)
+                    this._app.focus.tap(false);
+                return GLib.SOURCE_REMOVE;
+            });
+        }
+        return Clutter.EVENT_STOP;
     }
 
     _onTouchpadEvent(event, fromShade) {
         if (!this._active)
             return Clutter.EVENT_PROPAGATE;
+        if (event.type() === Clutter.EventType.TOUCHPAD_HOLD)
+            return this._onHold(event);
         if (event.type() !== Clutter.EventType.TOUCHPAD_SWIPE)
             return Clutter.EVENT_PROPAGATE;
 
@@ -158,6 +228,7 @@ export class GestureController {
                     this._end(time, true);
                 return Clutter.EVENT_PROPAGATE;
             }
+            this.cancel();
             this._begin();
             return Clutter.EVENT_STOP;
         }

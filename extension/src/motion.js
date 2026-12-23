@@ -1,7 +1,7 @@
 import {CONFIG} from './config.js';
 
 // Pure geometry and timing, in stage pixels and milliseconds.
-export function shadeLayout(width, height, scale = 1) {
+export function shadeLayout(width, height, scale = 1, timer = false) {
     const margin = Math.round(Math.min(width * 0.04, 104 * scale));
     const gap = Math.round(Math.min(width * 0.022, 64 * scale));
     const compact = width / scale < 1180;
@@ -15,7 +15,7 @@ export function shadeLayout(width, height, scale = 1) {
         : width - 2 * (margin + Math.max(left, right) + gap);
     const font = Math.floor(Math.min(264 * scale, clockWidth / 3.0,
         height * (compact ? 0.155 : 0.19)));
-    const clockHeight = Math.round(font * 1.65);
+    const clockHeight = Math.round(font * 1.65 + (timer ? Math.max(62 * scale, font * 0.54) : 0));
     const top = Math.round(compact ? clockHeight + height * 0.07 : height * 0.1125);
     const available = height - top - Math.round(height * 0.04);
     const split = stacked ? Math.floor((available - gap) / 2) : available;
@@ -27,6 +27,15 @@ export function shadeLayout(width, height, scale = 1) {
         right: {x: width - margin - right, y: stacked ? top + split + gap : top,
             width: right, height: split},
     };
+}
+
+// Only the top edge reveals the stopwatch. Once visible the area includes
+// both buttons and the gap between the screen edge and the floating capsule.
+export function inIslandArea(monitor, scale, height, visible, x, y) {
+    const dx = Math.abs(x - monitor.x - monitor.width / 2);
+    const dy = y - monitor.y;
+    const half = Math.min(monitor.width / 2, (visible ? 147 : 110) * scale);
+    return dx <= half && dy >= 0 && dy < (visible ? height + 12 * scale : 16 * scale);
 }
 
 // Monotone cubic Hermite curve. Match a forward flick, cap its tangent to
